@@ -196,6 +196,17 @@ export interface ExtensionRecord {
   missingEnv?: string[];
   urls?: string[];
   exposedPorts?: string[];
+  routes?: ExtensionRoute[];
+}
+
+export interface ExtensionRoute {
+  label: string;
+  url: string;
+  target?: string;
+  targetPort?: string;
+  sourcePort?: string;
+  path?: string;
+  serviceName?: string;
 }
 
 export interface ExtensionWorkspace {

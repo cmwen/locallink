@@ -312,7 +312,19 @@
         "detail": "Tailscale is active on local-dev.tailnet.ts.net and exports service ports for private access.",
         "command": "tailscale",
         "detectedValue": "1.78.1",
-        "urls": ["https://local-dev.tailnet.ts.net", "http://100.101.102.103"],
+        "urls": ["https://locallink.local-dev.tailnet.ts.net/"],
+        "exposedPorts": ["443"],
+        "routes": [
+          {
+            "label": "LocalLink MCP Core",
+            "url": "https://locallink.local-dev.tailnet.ts.net/",
+            "target": "http://127.0.0.1:4010",
+            "targetPort": "4010",
+            "sourcePort": "443",
+            "path": "/",
+            "serviceName": "LocalLink MCP Core"
+          }
+        ],
         "docsUrl": "https://tailscale.com/kb"
       },
       {

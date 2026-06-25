@@ -1061,7 +1061,8 @@ function renderExtensions() {
   if (!ui.extensionList) return;
   const visibleExtensions = workspace.extensions.filter(extension => {
     if (!runtime.query) return true;
-    return `${extension.name} ${extension.id} ${extension.kind} ${extension.status} ${extension.detail} ${(extension.urls || []).join(' ')} ${(extension.exposedPorts || []).join(' ')} ${(extension.requiredEnv || []).join(' ')} ${(extension.missingEnv || []).join(' ')}`.toLowerCase().includes(runtime.query);
+    const routeSearch = (extension.routes || []).map(route => `${route.url} ${route.target} ${route.targetPort} ${route.serviceName}`).join(' ');
+    return `${extension.name} ${extension.id} ${extension.kind} ${extension.status} ${extension.detail} ${(extension.urls || []).join(' ')} ${(extension.exposedPorts || []).join(' ')} ${routeSearch} ${(extension.requiredEnv || []).join(' ')} ${(extension.missingEnv || []).join(' ')}`.toLowerCase().includes(runtime.query);
   });
   if (ui.extensionsEmpty) {
     ui.extensionsEmpty.hidden = visibleExtensions.length > 0;
@@ -1074,6 +1075,7 @@ function buildExtensionCard(extension) {
   const statusClass = tone === 'ok' ? 'healthy' : tone === 'off' ? 'off' : 'warn';
   const urls = Array.isArray(extension.urls) ? extension.urls.filter(Boolean).slice(0, 3) : [];
   const ports = Array.isArray(extension.exposedPorts) ? extension.exposedPorts.filter(Boolean).slice(0, 4) : [];
+  const routes = Array.isArray(extension.routes) ? extension.routes.filter(route => route.url).slice(0, 4) : [];
   const missingEnv = Array.isArray(extension.missingEnv) ? extension.missingEnv.filter(Boolean) : [];
   const requiredEnv = Array.isArray(extension.requiredEnv) ? extension.requiredEnv.filter(Boolean).slice(0, 5) : [];
   const envLine = missingEnv.length > 0
@@ -1099,6 +1101,7 @@ function buildExtensionCard(extension) {
       </div>
       ${urls.length > 0 ? `<div class="inline-meta">${urls.map(url => `<a class="pill" href="${escapeAttribute(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`).join('')}</div>` : ''}
       ${ports.length > 0 ? `<div class="inline-meta">${ports.map(port => `<span class="pill">Port ${escapeHtml(port)}</span>`).join('')}</div>` : ''}
+      ${routes.length > 0 ? `<div class="route-list">${routes.map(route => `<a class="route-pill" href="${escapeAttribute(route.url)}" target="_blank" rel="noreferrer">${escapeHtml(route.label || route.url)}${route.targetPort ? ` -> ${escapeHtml(route.targetPort)}` : ''}</a>`).join('')}</div>` : ''}
       ${envLine ? `<p class="service-notes">${escapeHtml(envLine)}</p>` : ''}
       ${
         extension.docsUrl
@@ -2531,7 +2534,18 @@ function normalizeExtensionWorkspace(input) {
           requiredEnv: Array.isArray(extension.requiredEnv) ? extension.requiredEnv.map(String) : [],
           missingEnv: Array.isArray(extension.missingEnv) ? extension.missingEnv.map(String) : [],
           urls: Array.isArray(extension.urls) ? extension.urls.map(String) : [],
-          exposedPorts: Array.isArray(extension.exposedPorts) ? extension.exposedPorts.map(String) : []
+          exposedPorts: Array.isArray(extension.exposedPorts) ? extension.exposedPorts.map(String) : [],
+          routes: Array.isArray(extension.routes)
+            ? extension.routes.map(route => ({
+                label: String(route.label || route.url || 'Route'),
+                url: String(route.url || ''),
+                target: route.target ? String(route.target) : '',
+                targetPort: route.targetPort ? String(route.targetPort) : '',
+                sourcePort: route.sourcePort ? String(route.sourcePort) : '',
+                path: route.path ? String(route.path) : '',
+                serviceName: route.serviceName ? String(route.serviceName) : ''
+              })).filter(route => route.url)
+            : []
         }))
       : []
   };
@@ -2646,23 +2660,28 @@ function buildServiceConnectionTargets(service) {
 
   const extensions = runtime.state.extensions?.extensions || [];
   for (const extension of extensions) {
-    if (extension.kind === 'network-edge' && extension.status === 'enabled' && numericPort) {
-      for (const url of extension.urls || []) {
-        const href = urlWithPort(url, numericPort);
-        if (!href) continue;
-        targets.push({
-          title: service.name,
-          subtitle: `${extension.name} route`,
-          detail: 'Private Edge route derived from the enabled network-edge extension.',
-          href,
-          port: numericPort,
-          routeLabel: extension.name,
-          source: 'edge',
-          sourceLabel: 'Edge export',
-          tone: service.statusTone,
-          serviceName: service.name
-        });
-      }
+    const explicitRoutes = (extension.routes || []).filter(route => routeMatchesService(route, service, numericPort));
+    for (const route of explicitRoutes) {
+      const href = normalizeHref(route.url);
+      if (!href) continue;
+      targets.push({
+        title: service.name,
+        subtitle: `${extension.name} route`,
+        detail: route.target
+          ? `Edge route proxies to ${route.target}.`
+          : 'Edge route reported by the extension.',
+        href,
+        port: route.sourcePort || numericPort,
+        routeLabel: route.label || extension.name,
+        source: extension.kind === 'network-edge' ? 'edge' : 'extension',
+        sourceLabel: extension.kind === 'network-edge' ? 'Edge export' : 'Extension route',
+        tone: service.statusTone,
+        serviceName: service.name
+      });
+    }
+
+    if (extension.kind === 'network-edge' && extension.status === 'enabled' && numericPort && explicitRoutes.length === 0) {
+      continue;
     }
 
     if (extension.kind === 'reverse-proxy' && extension.urls?.length && numericPort && (extension.exposedPorts || []).includes(numericPort)) {
@@ -2688,6 +2707,13 @@ function buildServiceConnectionTargets(service) {
   return dedupeBy(targets, target => `${target.href || target.port}|${target.sourceLabel}`);
 }
 
+function routeMatchesService(route, service, numericPort) {
+  if (!route || !service) return false;
+  if (route.serviceName && route.serviceName === service.name) return true;
+  if (numericPort && route.targetPort && route.targetPort === numericPort) return true;
+  return false;
+}
+
 function buildExtensionConnectionTargets() {
   const servicesByPort = new Map(
     runtime.state.services
@@ -2699,9 +2725,33 @@ function buildExtensionConnectionTargets() {
     const targets = [];
     const urls = Array.isArray(extension.urls) ? extension.urls.filter(Boolean) : [];
     const ports = Array.isArray(extension.exposedPorts) ? extension.exposedPorts.filter(Boolean) : [];
+    const routes = Array.isArray(extension.routes) ? extension.routes.filter(route => route.url) : [];
     const tone = extensionStatusTone(extension.status);
 
+    routes.forEach(route => {
+      const href = normalizeHref(route.url);
+      if (!href) return;
+      const matchedService = route.serviceName
+        ? runtime.state.services.find(service => service.name === route.serviceName)
+        : servicesByPort.get(String(route.targetPort || ''));
+      targets.push({
+        title: matchedService?.name || route.label || extension.name,
+        subtitle: `${extension.name} route`,
+        detail: route.target
+          ? `Exported route proxies to ${route.target}.`
+          : extension.detail || 'Workspace extension route export.',
+        href,
+        port: route.sourcePort || route.targetPort || '',
+        routeLabel: route.label || extension.name,
+        source: extension.kind === 'network-edge' ? 'edge' : 'extension',
+        sourceLabel: extension.kind === 'network-edge' ? 'Edge export' : 'Extension route',
+        tone: matchedService?.statusTone || tone,
+        serviceName: matchedService?.name || ''
+      });
+    });
+
     urls.forEach((url, index) => {
+      if (routes.some(route => normalizeHref(route.url) === normalizeHref(url))) return;
       const href = normalizeHref(url);
       if (!href) return;
       const matchedService = ports.map(port => servicesByPort.get(String(port))).find(Boolean);
@@ -2755,18 +2805,6 @@ function normalizeHref(value) {
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
   try {
     return new URL(candidate).href;
-  } catch {
-    return '';
-  }
-}
-
-function urlWithPort(value, port) {
-  const href = normalizeHref(value);
-  if (!href || !port) return '';
-  try {
-    const url = new URL(href);
-    url.port = String(port);
-    return url.href;
   } catch {
     return '';
   }
