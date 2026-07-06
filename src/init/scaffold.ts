@@ -23,6 +23,13 @@ LOCALLINK_DEFAULT_PORT_START=5000
 LOCALLINK_ENABLE_PHASE2_ADVISOR=true
 LOCALLINK_PHASE2_PREFERRED_EDGE=auto
 
+# MCP service pointers exported to local services.
+LOCALLINK_MCP_MODE=stdio
+LOCALLINK_MCP_SERVICE_NAME=LocalLink MCP Core
+LOCALLINK_MCP_RUNTIME_NAME=locallink-local-system-mcp-core
+LOCALLINK_MCP_COMMAND=locallink mcp --workspace .
+LOCALLINK_MCP_REGISTRY_PATH=./mcp-registry.json
+
 # Optional OpenObserve OTEL extension
 LOCALLINK_OTEL_ENABLED=false
 OPENOBSERVE_ENDPOINT=
@@ -80,14 +87,16 @@ extensions:
 const SERVICES_TEMPLATE = `# LocalLink service topology.
 #
 # Docker services belong in docker-compose.yml. Native PM2, PWA, Windows, and
-# task-backed services belong here with blueprint paths and metadata.
+# task-backed services belong here with metadata. Native app repos should own
+# their Dockerfile.locallink / .locallink/Dockerfile / Dockerfile blueprints.
 services:
   # - name: My Service
   #   group: pm2
   #   runtime: pm2
   #   runtimeName: my-service
   #   cwd: .
-  #   blueprint: ./Dockerfile
+  #   # blueprint is optional when the app cwd contains Dockerfile.locallink,
+  #   # .locallink/Dockerfile, or Dockerfile.
   #   portEnv: MY_SERVICE_PORT
   #   dependsOn:
   #     - Postgres Compose
@@ -146,7 +155,8 @@ This workspace is orchestrated by LocalLink.
 
 - Declare Docker services in \`docker-compose.yml\`.
 - Declare PM2, PWA, Windows, or task-backed services in \`locallink.services.yml\`.
-- For native Node or Python services, maintain a declarative \`Dockerfile\` (or an explicitly referenced Dockerfile blueprint) as the static runtime contract.
+- For native Node or Python services, maintain an app-owned declarative \`Dockerfile.locallink\`, \`.locallink/Dockerfile\`, or \`Dockerfile\` as the static runtime contract.
+- Put app-specific startup glue in the app repo as a normal run script, and call it from the blueprint \`CMD\`.
 - Use \`ecosystem.config.js\` only when a service needs PM2-native options such as clustering, watches, or custom log paths.
 - Use \`locallink.extensions.yml\` for optional dashboard, Caddy, Tailscale, OpenObserve, or custom workspace capabilities.
 - Add optional LocalLink metadata such as \`dependsOn\`, \`downstream\`, \`envVars\`, and \`docsUrl\`.
@@ -199,7 +209,7 @@ This folder was initialized by \`locallink init\`.
 
 1. Add your Docker services to \`docker-compose.yml\`.
 2. Add your PM2, PWA, Windows, or task-backed services to \`locallink.services.yml\`.
-3. For native Node or Python services, create a Dockerfile that declares:
+3. For native Node or Python services, create an app-owned \`Dockerfile.locallink\`, \`.locallink/Dockerfile\`, or \`Dockerfile\` that declares:
    - \`EXPOSE\` for the local service port
    - \`ENV\` keys for required runtime configuration
    - \`CMD\` / \`ENTRYPOINT\` for the launch contract that LocalLink can adapt to PM2
@@ -225,7 +235,8 @@ locallink mcp
 - Use a unique \`LOCALLINK_SYSTEM_ID\`, \`COMPOSE_PROJECT_NAME\`, \`PM2_HOME\`, and port block for each system workspace you run on the same machine.
 - Use \`locallink up\` to start the API, active services, and enabled extensions; use \`locallink down\` to stop LocalLink-initiated processes.
 - Use \`locallink api --log-level debug\` (or \`LOCALLINK_LOG_LEVEL=debug\`) when you want stderr traces for startup, workspace parsing, and runtime probing.
-- LocalLink will surface a blueprint compliance warning when a local PM2 or task-backed service does not declare a readable Dockerfile blueprint.
+- LocalLink resolves PM2 blueprints from the app repo in this order when \`blueprint\` is omitted: \`Dockerfile.locallink\`, \`.locallink/Dockerfile\`, then \`Dockerfile\`.
+- LocalLink will surface a blueprint compliance warning when a local PM2 or task-backed service does not expose a readable Dockerfile blueprint.
 - Dashboard state is rehydrated from external runtime managers on each refresh/startup; services LocalLink cannot verify confidently are shown as \`Unknown\`.
 - The Resource view highlights high CPU / RAM processes and lets you inspect or terminate them from the dashboard.
 - Keep the service metadata up to date so the dashboard can explain dependencies and operational context to users and agents.

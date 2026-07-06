@@ -129,10 +129,10 @@ The `AGENTS.md` file is a core pillar of LocalLink's AI-friendliness. It acts as
 
 #### 5.1.2 The "Dockerfile as Blueprint" Parsing Engine
 
-* For all native Node/Python codebases registered in the workspace, LocalLink must natively parse their project-level `Dockerfile` as a declarative configuration sheet.
+* For all native Node/Python codebases registered in the workspace, LocalLink must natively parse an app-owned Dockerfile-style blueprint as a declarative configuration sheet. The preferred app-local default is `Dockerfile.locallink`, followed by `.locallink/Dockerfile`, then `Dockerfile`; `locallink.services.yml` may still declare an explicit `blueprint` path when needed.
 * **EXPOSE Parsing:** Extract the requested container port, cross-check it against system availability, and feed it dynamically into LocalLink's variable stack.
 * **ENV Parsing:** Automatically parse required environment variables, logging them to `.env.example` and injecting them into the application runtime profile.
-* **CMD/ENTRYPOINT Parsing:** Direct the execution parameters straight into PM2's instantiation wrapper without forcing a local image compile.
+* **CMD/ENTRYPOINT Parsing:** Direct the execution parameters straight into PM2's instantiation wrapper without forcing a local image compile. App-specific launch glue belongs in the application repository as a normal run script, and the blueprint `CMD` should call that script in the same style as a Docker image entrypoint.
 
 #### 5.1.3 Blueprint Compliance
 

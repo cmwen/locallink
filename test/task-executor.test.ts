@@ -114,6 +114,48 @@ test('TaskExecutor starts registry PM2 services from Dockerfile blueprint CMD', 
   });
 });
 
+test('TaskExecutor adapts app-owned Dockerfile.locallink CMD for PM2', async () => {
+  const root = await createTempProject();
+  const appRoot = path.join(root, 'apps', 'pwa');
+  await fs.mkdir(appRoot, { recursive: true });
+  await fs.writeFile(path.join(appRoot, 'Dockerfile.locallink'), 'FROM node:24-alpine\nCMD ["pnpm", "dev"]\n', 'utf8');
+  await fs.writeFile(
+    path.join(root, 'locallink.services.yml'),
+    [
+      'services:',
+      '  - name: PWA App',
+      '    group: pwa',
+      '    runtime: pm2',
+      '    runtimeName: pwa-app',
+      '    cwd: ./apps/pwa',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  await fs.writeFile(path.join(root, 'ecosystem.config.js'), "module.exports = { apps: [] };\n", 'utf8');
+  const calls: Array<{ command: string; args: string[] }> = [];
+  const commandRunner: CommandRunner = async (command, args) => {
+    calls.push({ command, args });
+    if (command === 'pm2' && args[0] === '--version') {
+      return commandResult({ stdout: '7.0.1' });
+    }
+    return commandResult({ stdout: 'started' });
+  };
+
+  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const result = await executor.execute({
+    runtime: 'pm2',
+    serviceName: 'PWA App',
+    action: 'start',
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls[1], {
+    command: 'pm2',
+    args: ['start', 'pnpm', '--name', 'pwa-app', '--update-env', '--cwd', appRoot, '--', 'dev'],
+  });
+});
+
 test('TaskExecutor falls back to ecosystem startup when PM2 restart target is missing', async () => {
   const root = await createTempProject();
   const calls: Array<{ command: string; args: string[] }> = [];
@@ -198,6 +240,8 @@ test('TaskExecutor brings a workspace up and down including enabled dashboard ex
       'LOCALLINK_DASHBOARD_PORT=4211',
       'LOCALLINK_DEFAULT_PORT_START=5200',
       'LOCALLINK_DASHBOARD_ENABLED=true',
+      'LOCALLINK_MCP_MODE=stdio',
+      'LOCALLINK_MCP_SERVICE_NAME=LocalLink MCP Core',
       '',
     ].join('\n'),
     'utf8',
@@ -212,6 +256,11 @@ test('TaskExecutor brings a workspace up and down including enabled dashboard ex
       '    runtimeName: queue-worker',
       '    cwd: .',
       '    blueprint: ./Dockerfile',
+      '  - name: LocalLink MCP Core',
+      '    group: mcp',
+      '    runtime: pm2',
+      '    runtimeName: locallink-test-system-mcp-core',
+      '    script: ./mcp.js',
       '  - name: Helper Task',
       '    group: pm2',
       '    runtime: taskfile',
@@ -267,11 +316,16 @@ test('TaskExecutor brings a workspace up and down including enabled dashboard ex
   assert.ok(calls.some((call) => call.command === 'pm2' && call.args.includes('locallink-test-system-api')));
   assert.ok(calls.some((call) => call.command === 'pm2' && call.args.includes('locallink-test-system-dashboard')));
   assert.ok(calls.some((call) => call.command === 'pm2' && call.args.includes('queue-worker')));
+  assert.ok(calls.some((call) => call.command === 'pm2' && call.args.includes('locallink-test-system-mcp-core')));
   assert.ok(calls.some((call) => call.command === 'task' && call.args[0] === 'helper:up'));
   assert.ok(calls.some((call) => call.command === 'task' && call.args[0] === 'helper:stop'));
   assert.ok(calls.some((call) => call.command === 'pm2' && call.args[0] === 'delete' && call.args[1] === 'locallink-test-system-api'));
   const apiStart = calls.find((call) => call.command === 'pm2' && call.args.includes('locallink-test-system-api') && call.args[0] === 'start');
   const dashboardStart = calls.find((call) => call.command === 'pm2' && call.args.includes('locallink-test-system-dashboard') && call.args[0] === 'start');
+  const workerStart = calls.find((call) => call.command === 'pm2' && call.args.includes('queue-worker') && call.args[0] === 'start');
   assert.equal(apiStart?.options?.env?.LOCALLINK_API_PORT, '5200');
   assert.equal(dashboardStart?.options?.env?.LOCALLINK_DASHBOARD_PORT, '5201');
+  assert.equal(workerStart?.options?.env?.LOCALLINK_MCP_MODE, 'stdio');
+  assert.equal(workerStart?.options?.env?.LOCALLINK_MCP_SERVICE_NAME, 'LocalLink MCP Core');
+  assert.equal(workerStart?.options?.env?.LOCALLINK_MCP_RUNTIME_NAME, 'locallink-test-system-mcp-core');
 });

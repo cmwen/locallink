@@ -1,6 +1,6 @@
 services:
   - name: LocalLink MCP Core
-    group: pm2
+    group: mcp
     runtime: pm2
     runtimeName: locallink-local-dev-mcp-core
     cwd: .
@@ -20,6 +20,7 @@ services:
     notes: Stdio bridge for AI agents.
     detail: Exposes read/write lifecycle control and structural config tools to local assistants.
     tags:
+      - mcp
       - stdio
       - ai
       - config

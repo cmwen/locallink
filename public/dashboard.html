@@ -38,6 +38,7 @@
       <button class="tab is-active" type="button" data-panel="overview">Overview</button>
       <button class="tab" type="button" data-panel="services">Services</button>
       <button class="tab" type="button" data-panel="edge">Edge</button>
+      <button class="tab" type="button" data-panel="mcp">MCP</button>
       <button class="tab" type="button" data-panel="tools">Tools</button>
       <button class="tab" type="button" data-panel="troubleshooting">Troubleshooting</button>
       <button class="tab" type="button" data-panel="ports">Ports</button>
@@ -150,6 +151,23 @@
           <div class="empty-state" data-tool-trials-empty hidden>No temporary trials are active.</div>
           <div class="tool-trial-list" data-tool-trial-list></div>
         </div>
+      </div>
+    </section>
+
+    <section class="panel section" data-shell-panel="mcp">
+      <div class="section-head">
+        <div>
+          <h3>MCP configuration</h3>
+          <p>Declared MCP servers, registry entries, and exported environment pointers for services in this workspace.</p>
+        </div>
+      </div>
+      <div class="summary-grid summary-grid-inline" data-mcp-summary></div>
+      <div class="mcp-layout">
+        <div>
+          <div class="empty-state" data-mcp-empty hidden>No MCP services or registry entries match the current search.</div>
+          <div class="extension-grid" data-mcp-server-list></div>
+        </div>
+        <aside class="edge-summary" data-mcp-env></aside>
       </div>
     </section>
 
@@ -322,6 +340,7 @@
       <button class="tab is-active" type="button" data-panel="overview">Overview</button>
       <button class="tab" type="button" data-panel="services">Services</button>
       <button class="tab" type="button" data-panel="edge">Edge</button>
+      <button class="tab" type="button" data-panel="mcp">MCP</button>
       <button class="tab" type="button" data-panel="tools">Tools</button>
       <button class="tab" type="button" data-panel="troubleshooting">Fix</button>
       <button class="tab" type="button" data-panel="ports">Ports</button>

@@ -11,13 +11,13 @@
   },
   "snapshot": {
     "value": "5 services",
-    "detail": "rehydrated from Docker, PM2, PWA dev servers, and Windows process probes"
+    "detail": "rehydrated from Docker, PM2, MCP, PWA dev servers, and Windows process probes"
   },
   "stats": [
     {
       "label": "Tracked services",
       "value": "5",
-      "detail": "Docker + PM2 + Windows"
+      "detail": "Docker + PM2 + MCP + Windows"
     },
     {
       "label": "Healthy",
@@ -52,6 +52,10 @@
       "value": "docker"
     },
     {
+      "label": "MCP",
+      "value": "mcp"
+    },
+    {
       "label": "PM2",
       "value": "pm2"
     },
@@ -67,8 +71,8 @@
   "services": [
     {
       "name": "LocalLink MCP Core",
-      "kind": "PM2",
-      "group": "pm2",
+      "kind": "MCP Server",
+      "group": "mcp",
       "status": "running",
       "statusLabel": "Up",
       "statusTone": "healthy",
@@ -78,7 +82,7 @@
       "uptime": "14m",
       "notes": "Stdio bridge for AI agents.",
       "detail": "Exposes read/write lifecycle control and structural config tools to local assistants.",
-      "tags": "stdio · ai · config"
+      "tags": "mcp · stdio · ai · config"
     },
     {
       "name": "Postgres Compose",
@@ -342,6 +346,58 @@
           "OPENOBSERVE_TOKEN"
         ],
         "docsUrl": "https://openobserve.ai/docs/"
+      }
+    ]
+  },
+  "mcp": {
+    "summary": [
+      {
+        "label": "MCP servers",
+        "value": "1",
+        "detail": "Declared services + registry entries"
+      },
+      {
+        "label": "Running",
+        "value": "1",
+        "detail": "Verified from runtime probes"
+      },
+      {
+        "label": "Registry entries",
+        "value": "1",
+        "detail": "Read from mcp-registry.json"
+      },
+      {
+        "label": "Mode",
+        "value": "stdio",
+        "detail": "Exported to service environments"
+      }
+    ],
+    "registryPath": "./mcp-registry.json",
+    "env": {
+      "LOCALLINK_MCP_MODE": "stdio",
+      "LOCALLINK_MCP_SERVICE_NAME": "LocalLink MCP Core",
+      "LOCALLINK_MCP_RUNTIME_NAME": "locallink-local-dev-mcp-core",
+      "LOCALLINK_MCP_COMMAND": "../../../bin/locallink.js mcp --workspace .",
+      "LOCALLINK_MCP_REGISTRY_PATH": "./mcp-registry.json"
+    },
+    "servers": [
+      {
+        "id": "locallink-core",
+        "name": "LocalLink MCP Core",
+        "transport": "stdio",
+        "status": "running",
+        "statusLabel": "Up",
+        "statusTone": "healthy",
+        "detail": "Exposes read/write lifecycle control and structural config tools to local assistants.",
+        "command": "../../../bin/locallink.js",
+        "args": ["mcp", "--workspace", "."],
+        "cwd": ".",
+        "serviceName": "LocalLink MCP Core",
+        "runtimeName": "locallink-local-dev-mcp-core",
+        "env": {
+          "LOCALLINK_WORKSPACE": ".",
+          "LOCALLINK_MCP_MODE": "stdio"
+        }
       }
     ]
   },

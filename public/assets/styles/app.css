@@ -362,6 +362,13 @@ button:disabled {
   align-items: start;
 }
 
+.mcp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, .36fr);
+  gap: 16px;
+  align-items: start;
+}
+
 .connection-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -1478,7 +1485,8 @@ body[data-theme="dark"] .terminal .empty-state {
   .ports-grid,
   .launch-grid,
   .tool-workbench,
-  .connection-layout {
+  .connection-layout,
+  .mcp-layout {
     grid-template-columns: 1fr;
   }
 

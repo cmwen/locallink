@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -59,6 +60,8 @@ function kindLabelForGroup(group: ServiceGroup): string {
       return 'Docker';
     case 'pwa':
       return 'PWA / Dev Server';
+    case 'mcp':
+      return 'MCP Server';
     case 'windows':
       return 'Windows exe';
     case 'pm2':
@@ -78,6 +81,11 @@ function defaultNotes(group: ServiceGroup, name: string): { notes: string; detai
       return {
         notes: `Dashboard-facing service for ${name}.`,
         detail: 'Managed through locallink.services.yml and surfaced as an installable local app surface.',
+      };
+    case 'mcp':
+      return {
+        notes: `MCP service for ${name}.`,
+        detail: 'Exposes Model Context Protocol tools or resources to local agents.',
       };
     case 'windows':
       return {
@@ -393,7 +401,7 @@ function buildEcosystemDefinitions(
         typeof metadata.dockerfile === 'string'
           ? path.resolve(resolvedCwd, metadata.dockerfile)
           : runtime === 'pm2'
-            ? path.join(resolvedCwd, 'Dockerfile')
+            ? resolveDefaultDockerfileBlueprint(resolvedCwd)
             : undefined,
       windowsProcessName:
         typeof metadata.windowsProcessName === 'string' ? metadata.windowsProcessName : undefined,
@@ -447,6 +455,16 @@ function normalizeLifecycleState(input: unknown, fallback: ToolLifecycleState = 
     return input;
   }
   return fallback;
+}
+
+function resolveDefaultDockerfileBlueprint(cwd: string): string {
+  const candidates = [
+    path.join(cwd, 'Dockerfile.locallink'),
+    path.join(cwd, '.locallink', 'Dockerfile'),
+    path.join(cwd, 'Dockerfile'),
+  ];
+
+  return candidates.find((candidate) => fsSync.existsSync(candidate)) ?? candidates[candidates.length - 1];
 }
 
 function buildServiceRegistryDefinitions(
@@ -508,7 +526,7 @@ function buildServiceRegistryDefinitions(
         dockerfilePath: blueprintPath
           ? path.resolve(resolvedCwd, blueprintPath)
           : runtime === 'pm2'
-            ? path.join(resolvedCwd, 'Dockerfile')
+            ? resolveDefaultDockerfileBlueprint(resolvedCwd)
             : undefined,
         toolSource: normalizeToolSource(service.source),
         version: normalizeVersionRequest(service.version),

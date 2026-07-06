@@ -173,6 +173,36 @@ test('ConfigRepository prefers locallink.services.yml over legacy ecosystem meta
   assert.deepEqual(apiServices[0].envVars, ['API_PORT']);
 });
 
+test('ConfigRepository defaults PM2 blueprints to app-owned Dockerfile.locallink', async () => {
+  const root = await createTempProject();
+  const appRoot = path.join(root, 'apps', 'api');
+  await fs.mkdir(appRoot, { recursive: true });
+  await fs.writeFile(path.join(root, '.env'), '', 'utf8');
+  await fs.writeFile(path.join(root, 'docker-compose.yml'), 'services: {}\n', 'utf8');
+  await fs.writeFile(path.join(appRoot, 'Dockerfile.locallink'), 'FROM node:24-alpine\nCMD ["pnpm", "dev"]\n', 'utf8');
+  await fs.writeFile(path.join(appRoot, 'Dockerfile'), 'FROM node:24-alpine\nCMD ["node", "legacy.js"]\n', 'utf8');
+  await fs.writeFile(
+    path.join(root, 'locallink.services.yml'),
+    [
+      'services:',
+      '  - name: API Service',
+      '    group: pm2',
+      '    runtime: pm2',
+      '    runtimeName: api-service',
+      '    cwd: ./apps/api',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+
+  const repository = new ConfigRepository(root);
+  const model = await repository.loadProjectModel();
+  const apiService = model.definitions.find((definition) => definition.name === 'API Service');
+
+  assert.ok(apiService);
+  assert.equal(apiService.dockerfilePath, path.join(appRoot, 'Dockerfile.locallink'));
+});
+
 test('ConfigRepository loads CommonJS ecosystem configs that use require', async () => {
   const root = await createTempProject();
   await fs.writeFile(path.join(root, '.env'), 'API_PORT=7123\n', 'utf8');

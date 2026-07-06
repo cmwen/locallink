@@ -164,6 +164,12 @@ const DEFAULT_STATE = {
     summary: [],
     extensions: []
   },
+  mcp: {
+    summary: [],
+    servers: [],
+    registryPath: '',
+    env: {}
+  },
   constraints: [],
   timeline: []
 };
@@ -231,6 +237,10 @@ const ui = {
   extensionSummary: document.querySelector('[data-extension-summary]'),
   extensionList: document.querySelector('[data-extension-list]'),
   extensionsEmpty: document.querySelector('[data-extensions-empty]'),
+  mcpSummary: document.querySelector('[data-mcp-summary]'),
+  mcpServerList: document.querySelector('[data-mcp-server-list]'),
+  mcpEmpty: document.querySelector('[data-mcp-empty]'),
+  mcpEnv: document.querySelector('[data-mcp-env]'),
   serviceDrawer: document.querySelector('[data-service-drawer]'),
   serviceDrawerTitle: document.querySelector('[data-service-drawer-title]'),
   serviceDrawerSubtitle: document.querySelector('[data-service-drawer-subtitle]'),
@@ -726,6 +736,7 @@ function renderAll() {
   renderDiagnostics();
   renderToolWorkbench();
   renderExtensions();
+  renderMcpWorkspace();
   if (runtime.serviceDrawerOpen) {
     renderServiceDrawer();
   }
@@ -1068,6 +1079,74 @@ function renderExtensions() {
     ui.extensionsEmpty.hidden = visibleExtensions.length > 0;
   }
   ui.extensionList.innerHTML = visibleExtensions.map(buildExtensionCard).join('');
+}
+
+function renderMcpWorkspace() {
+  const workspace = runtime.state.mcp || { summary: [], servers: [], registryPath: '', env: {} };
+  if (ui.mcpSummary) {
+    ui.mcpSummary.innerHTML = workspace.summary
+      .map(
+        stat => `
+          <div class="summary-card">
+            <strong>${escapeHtml(stat.value)}</strong>
+            <span>${escapeHtml(stat.label)} — ${escapeHtml(stat.detail)}</span>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  if (ui.mcpEnv) {
+    const envEntries = Object.entries(workspace.env || {});
+    ui.mcpEnv.innerHTML = `
+      <div class="mini-card edge-summary-card">
+        <strong>Registry</strong>
+        <span>${escapeHtml(workspace.registryPath || 'mcp-registry.json')}</span>
+      </div>
+      <div class="mini-card">
+        <strong>Exported env</strong>
+        ${envEntries.length > 0
+          ? envEntries.map(([key, value]) => `<span><code>${escapeHtml(key)}</code> = ${escapeHtml(value || '—')}</span>`).join('')
+          : '<span>No LOCALLINK_MCP_* values are exported yet.</span>'}
+      </div>
+    `;
+  }
+
+  if (!ui.mcpServerList) return;
+  const visibleServers = (workspace.servers || []).filter(server => {
+    if (!runtime.query) return true;
+    const envSearch = Object.entries(server.env || {}).map(([key, value]) => `${key} ${value}`).join(' ');
+    return `${server.name} ${server.transport} ${server.status} ${server.detail} ${server.command || ''} ${(server.args || []).join(' ')} ${server.cwd || ''} ${server.url || ''} ${server.serviceName || ''} ${server.runtimeName || ''} ${envSearch}`.toLowerCase().includes(runtime.query);
+  });
+  if (ui.mcpEmpty) {
+    ui.mcpEmpty.hidden = visibleServers.length > 0;
+  }
+  ui.mcpServerList.innerHTML = visibleServers.map(buildMcpServerCard).join('');
+}
+
+function buildMcpServerCard(server) {
+  const statusClass = server.statusTone === 'healthy' ? 'healthy' : server.statusTone === 'off' ? 'off' : 'warn';
+  const envEntries = Object.entries(server.env || {}).slice(0, 5);
+  const args = Array.isArray(server.args) ? server.args.filter(Boolean) : [];
+  return `
+    <article class="extension-card" data-tone="${escapeAttribute(server.statusTone || 'warn')}">
+      <div class="service-top">
+        <div>
+          <p class="service-name">${escapeHtml(server.name)}</p>
+          <p class="service-kind">${escapeHtml(String(server.transport || 'unknown').toUpperCase())}${server.runtimeName ? ` · ${escapeHtml(server.runtimeName)}` : ''}</p>
+        </div>
+        <span class="status ${escapeAttribute(statusClass)}">${escapeHtml(server.statusLabel || server.status || 'Configured')}</span>
+      </div>
+      <p class="service-notes">${escapeHtml(server.detail || 'MCP server configuration.')}</p>
+      <div class="version-grid">
+        <div><span>Command</span><b>${escapeHtml(server.command || '—')}</b></div>
+        <div><span>Args</span><b>${escapeHtml(args.length ? args.join(' ') : '—')}</b></div>
+        <div><span>CWD / URL</span><b>${escapeHtml(server.url || server.cwd || '—')}</b></div>
+      </div>
+      ${envEntries.length > 0 ? `<div class="inline-meta">${envEntries.map(([key, value]) => `<span class="pill">${escapeHtml(key)}=${escapeHtml(value || '—')}</span>`).join('')}</div>` : ''}
+      ${server.serviceName ? `<div class="card-actions"><button class="ghost" type="button" data-open-service="${escapeAttribute(server.serviceName)}">Service details</button></div>` : ''}
+    </article>
+  `;
 }
 
 function buildExtensionCard(extension) {
@@ -2260,7 +2339,8 @@ function normalizeState(input = {}) {
     phase2: normalizePhase2(input.phase2 || DEFAULT_STATE.phase2),
     resources: normalizeResources(input.resources || DEFAULT_STATE.resources),
     toolWorkspace: normalizeToolWorkspace(input.toolWorkspace || DEFAULT_STATE.toolWorkspace),
-    extensions: normalizeExtensionWorkspace(input.extensions || DEFAULT_STATE.extensions)
+    extensions: normalizeExtensionWorkspace(input.extensions || DEFAULT_STATE.extensions),
+    mcp: normalizeMcpWorkspace(input.mcp || DEFAULT_STATE.mcp)
   };
 
   merged.services = normalizeServices(Array.isArray(input.services) ? input.services : []);
@@ -2551,6 +2631,37 @@ function normalizeExtensionWorkspace(input) {
   };
 }
 
+function normalizeMcpWorkspace(input) {
+  const env = input?.env && typeof input.env === 'object'
+    ? Object.fromEntries(Object.entries(input.env).map(([key, value]) => [key, String(value ?? '')]))
+    : {};
+  return {
+    summary: normalizeStats(Array.isArray(input?.summary) ? input.summary : []),
+    registryPath: String(input?.registryPath || ''),
+    env,
+    servers: Array.isArray(input?.servers)
+      ? input.servers.map(server => ({
+          id: String(server.id || server.name || 'mcp-server'),
+          name: String(server.name || 'MCP server'),
+          transport: String(server.transport || 'unknown'),
+          status: String(server.status || 'unknown').toLowerCase(),
+          statusLabel: String(server.statusLabel || server.status || 'Configured'),
+          statusTone: String(server.statusTone || deriveStatusTone(server.status, server.statusLabel)),
+          detail: String(server.detail || ''),
+          command: server.command ? String(server.command) : '',
+          args: Array.isArray(server.args) ? server.args.map(String) : [],
+          cwd: server.cwd ? String(server.cwd) : '',
+          url: server.url ? String(server.url) : '',
+          serviceName: server.serviceName ? String(server.serviceName) : '',
+          runtimeName: server.runtimeName ? String(server.runtimeName) : '',
+          env: server.env && typeof server.env === 'object'
+            ? Object.fromEntries(Object.entries(server.env).map(([key, value]) => [key, String(value ?? '')]))
+            : {}
+        }))
+      : []
+  };
+}
+
 function normalizeToolSource(source) {
   if (!source || typeof source !== 'object') return null;
   return {
@@ -2572,7 +2683,7 @@ function syncDerivedState(state) {
     {
       label: tracked?.label || 'Tracked services',
       value: String(totalServices),
-      detail: tracked?.detail || 'Docker + PM2 + Windows'
+      detail: tracked?.detail || 'Docker + PM2 + MCP + Windows'
     },
     {
       label: healthy?.label || 'Healthy',
@@ -2594,7 +2705,7 @@ function syncDerivedState(state) {
 
 function extractStatePayload(response) {
   if (!response || typeof response !== 'object') return null;
-  const keys = ['app', 'hero', 'snapshot', 'stats', 'pwa', 'diagnostics', 'phase2', 'filters', 'services', 'tools', 'logs', 'ports', 'resources', 'toolWorkspace', 'extensions', 'constraints', 'timeline'];
+  const keys = ['app', 'hero', 'snapshot', 'stats', 'pwa', 'diagnostics', 'phase2', 'filters', 'services', 'tools', 'logs', 'ports', 'resources', 'toolWorkspace', 'extensions', 'mcp', 'constraints', 'timeline'];
   if (keys.some(key => key in response)) return { ...runtime.state, ...response };
   for (const key of ['state', 'snapshot', 'data']) {
     if (response[key] && typeof response[key] === 'object' && keys.some(prop => prop in response[key])) {
@@ -2838,6 +2949,7 @@ function deriveFiltersFromServices(services) {
 function deriveGroup(kind) {
   const lower = String(kind || '').toLowerCase();
   if (lower.includes('docker')) return 'docker';
+  if (lower.includes('mcp')) return 'mcp';
   if (lower.includes('pm2')) return 'pm2';
   if (lower.includes('windows')) return 'windows';
   if (lower.includes('pwa') || lower.includes('vite')) return 'pwa';
@@ -2882,6 +2994,7 @@ function findStat(stats, labelMatch) {
 
 function formatGroupLabel(group) {
   if (group === 'pm2') return 'PM2';
+  if (group === 'mcp') return 'MCP';
   if (group === 'pwa') return 'PWAs';
   if (group === 'docker') return 'Docker';
   if (group === 'windows') return 'Windows';

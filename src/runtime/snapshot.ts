@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ConfigRepository } from '../config/files';
 import { LogBroker } from '../logs/broker';
 import { enrichServiceDefinition } from './lego';
+import { buildMcpWorkspace } from './mcp-workspace';
 import { PortAllocator } from '../ports/allocator';
 import { ToolManager } from '../tools/manager';
 import { buildExtensionWorkspace } from './extensions';
@@ -96,9 +97,9 @@ function runningRuntimeState(cpu: string, memory: string, uptime: string): Runti
 function portReachableRuntimeState(current: RuntimeState): RuntimeState {
   return {
     ...current,
-    status: 'running',
-    statusLabel: 'Up',
-    statusTone: 'healthy',
+    status: 'unknown',
+    statusLabel: 'Unknown',
+    statusTone: 'warn',
   };
 }
 
@@ -245,7 +246,7 @@ async function collectPm2States(
   commandRunner: CommandRunner,
 ): Promise<Map<string, RuntimeState>> {
   const pm2Definitions = definitions.filter(
-    (definition) => definition.runtime === 'pm2' && (definition.group === 'pm2' || definition.group === 'pwa'),
+    (definition) => definition.runtime === 'pm2' && (definition.group === 'pm2' || definition.group === 'pwa' || definition.group === 'mcp'),
   );
   const stateMap = new Map<string, RuntimeState>();
   if (pm2Definitions.length === 0) {
@@ -454,6 +455,7 @@ export class RuntimeResolver {
       };
     });
     const services = await applyPortReachability(runtimeServices, bindHost);
+    const mcp = await buildMcpWorkspace(this.root, model.env, services);
 
     logDebug('Resolved runtime states for services.', {
       workspaceRoot: this.root,
@@ -509,13 +511,13 @@ export class RuntimeResolver {
       },
       snapshot: {
         value: `${trackedServices} services`,
-        detail: 'rehydrated from Docker, PM2, PWA dev servers, and Windows process probes',
+        detail: 'rehydrated from Docker, PM2, MCP, PWA dev servers, and Windows process probes',
       },
       stats: [
         {
           label: 'Tracked services',
           value: String(trackedServices),
-          detail: 'Docker + PM2 + Windows',
+          detail: 'Docker + PM2 + MCP + Windows',
         },
         {
           label: 'Healthy',
@@ -545,6 +547,7 @@ export class RuntimeResolver {
       filters: [
         { label: 'All', value: 'all' },
         { label: 'Docker', value: 'docker' },
+        { label: 'MCP', value: 'mcp' },
         { label: 'PM2', value: 'pm2' },
         { label: 'Windows', value: 'windows' },
       ],
@@ -603,6 +606,7 @@ export class RuntimeResolver {
       resources,
       toolWorkspace,
       extensions,
+      mcp,
       constraints: [
         {
           title: 'Loopback only',

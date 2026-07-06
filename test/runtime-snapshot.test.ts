@@ -164,6 +164,88 @@ test('RuntimeResolver marks declared Docker and PM2 services down when managers 
   assert.equal(services.get('Queue Worker')?.statusLabel, 'Down');
 });
 
+test('RuntimeResolver exposes MCP dashboard workspace details', async () => {
+  const root = await createTempProject();
+  await fs.writeFile(
+    path.join(root, '.env'),
+    [
+      'LOCALLINK_BIND_HOST=127.0.0.1',
+      'LOCALLINK_DEFAULT_PORT_START=5000',
+      'LOCALLINK_MCP_MODE=stdio',
+      'LOCALLINK_MCP_SERVICE_NAME=Weather MCP',
+      'LOCALLINK_MCP_RUNTIME_NAME=weather-mcp',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(root, 'locallink.services.yml'),
+    [
+      'services:',
+      '  - name: Weather MCP',
+      '    group: mcp',
+      '    runtime: pm2',
+      '    runtimeName: weather-mcp',
+      '    script: ./weather-mcp.js',
+      '    envVars:',
+      '      - LOCALLINK_MCP_MODE',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(root, 'mcp-registry.json'),
+    JSON.stringify(
+      {
+        servers: [
+          {
+            id: 'weather',
+            name: 'Weather MCP',
+            transport: 'stdio',
+            command: 'node',
+            args: ['./weather-mcp.js'],
+            env: { LOCALLINK_MCP_MODE: 'stdio' },
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  const commandRunner: CommandRunner = async (command, args) => {
+    if (command === 'ps') {
+      return commandResult();
+    }
+    if (command === 'docker' && args[0] === 'compose') {
+      return commandResult({ stdout: '' });
+    }
+    if (command === 'docker' && args[0] === 'stats') {
+      return commandResult({ stdout: '' });
+    }
+    if (command === 'pm2') {
+      return commandResult({
+        stdout: JSON.stringify([
+          {
+            name: 'weather-mcp',
+            pm2_env: { status: 'online', pm_uptime: Date.now() - 1000 },
+            monit: { cpu: 1, memory: 1024 },
+          },
+        ]),
+      });
+    }
+    return commandResult();
+  };
+
+  const state = await buildState(root, commandRunner);
+
+  assert.ok(state.filters.some((filter) => filter.value === 'mcp'));
+  assert.equal(state.services.find((service) => service.name === 'Weather MCP')?.group, 'mcp');
+  assert.equal(state.mcp?.env.LOCALLINK_MCP_SERVICE_NAME, 'Weather MCP');
+  assert.equal(state.mcp?.servers[0]?.name, 'Weather MCP');
+  assert.equal(state.mcp?.servers[0]?.status, 'running');
+});
+
 test('RuntimeResolver treats declared services as up when their port is reachable', async () => {
   const root = await createTempProject();
   const server = net.createServer((socket) => socket.end());
@@ -205,9 +287,9 @@ test('RuntimeResolver treats declared services as up when their port is reachabl
     const state = await buildState(root, commandRunner);
     const services = new Map(state.services.map((service) => [service.name, service]));
 
-    assert.equal(services.get('Reachable API')?.status, 'running');
-    assert.equal(services.get('Reachable API')?.statusLabel, 'Up');
-    assert.equal(services.get('Reachable API')?.statusTone, 'healthy');
+    assert.equal(services.get('Reachable API')?.status, 'unknown');
+    assert.equal(services.get('Reachable API')?.statusLabel, 'Unknown');
+    assert.equal(services.get('Reachable API')?.statusTone, 'warn');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

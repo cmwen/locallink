@@ -1,0 +1,17 @@
+{
+  "servers": [
+    {
+      "id": "locallink-core",
+      "name": "LocalLink MCP Core",
+      "transport": "stdio",
+      "command": "../../../bin/locallink.js",
+      "args": ["mcp", "--workspace", "."],
+      "cwd": ".",
+      "env": {
+        "LOCALLINK_WORKSPACE": ".",
+        "LOCALLINK_MCP_MODE": "stdio"
+      }
+    }
+  ],
+  "volumes": []
+}

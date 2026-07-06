@@ -268,8 +268,10 @@ Service discovery is metadata-driven:
 - PM2, PWA, Windows, and taskfile-backed services come from `locallink.services.yml > services`
 - Legacy PM2/PWA/Windows/taskfile metadata is still read from `ecosystem.config.js > module.exports.apps`, but `locallink.services.yml` wins when both declare the same service
 - PM2 apps use `runtimeName` for reliable PM2 lifecycle control and service `name` for the dashboard display name
-- Native PM2 services declare a `blueprint` path to a Dockerfile-style static contract (`EXPOSE`, `ENV`, `CMD` / `ENTRYPOINT`)
-- PM2 lifecycle can be derived from the blueprint `CMD`; `script`/`args` metadata is only needed when the launch contract should differ from the blueprint
+- Native PM2 services should keep their Dockerfile-style runtime contract in the app repo, preferably as `Dockerfile.locallink` when it is a LocalLink/dev contract rather than the production image
+- LocalLink resolves app-owned blueprints in this order when `blueprint` is omitted: `Dockerfile.locallink`, `.locallink/Dockerfile`, then `Dockerfile`
+- PM2 lifecycle can be derived from the blueprint `CMD` / `ENTRYPOINT`; `script`/`args` metadata is only needed when the PM2 launch contract should intentionally differ from the app-owned blueprint
+- App-specific startup logic belongs in the app repo as a normal run script, and the blueprint `CMD` should call that script just like a Docker image would
 - Taskfile-backed placeholder services use `taskName`/`runtimeName` from `locallink.services.yml`, with commands resolved from `Taskfile.yml`
 
 Optional service metadata:

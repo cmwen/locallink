@@ -10,12 +10,19 @@ import { ConfigRepository } from '../config/files';
 import { PortAllocator } from '../ports/allocator';
 import { prepareRuntimeIsolation, readDockerfileBlueprint, verifyBlueprintCompliance } from '../runtime/lego';
 import { loadExtensionDefinitions, type ExtensionDefinition } from '../runtime/extensions';
+import { buildMcpEnvironment } from '../runtime/mcp-workspace';
 import {
   clearWorkspaceRuntimeState,
   readWorkspaceRuntimeState,
   writeWorkspaceRuntimeState,
 } from '../runtime/workspace-state';
 import { runCommand } from '../shared/utils';
+
+function stringProcessEnv(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  );
+}
 
 function resolveServiceDefinition(
   definitions: ServiceDefinition[],
@@ -141,12 +148,13 @@ export class TaskExecutor {
   }
 
   private async executeTaskfile(definition: ServiceDefinition, action: TaskAction): Promise<TaskExecutionResult> {
+    const processEnv = this.buildServiceProcessEnv();
     const taskName = definition.taskName || definition.runtimeName || definition.name;
     const candidates = taskCandidates(taskName, action);
     let lastResult: TaskExecutionResult | undefined;
 
     for (const candidate of candidates) {
-      const result = await this.commandRunner('task', [candidate], { cwd: this.root, timeoutMs: 60_000 });
+      const result = await this.commandRunner('task', [candidate], { cwd: this.root, env: processEnv, timeoutMs: 60_000 });
       lastResult = {
         ok: result.ok,
         runtime: 'taskfile',
@@ -187,6 +195,7 @@ export class TaskExecutor {
   ): Promise<TaskExecutionResult> {
     const execution = await this.commandRunner(command, args, {
       cwd: this.root,
+      env: this.buildServiceProcessEnv(),
       timeoutMs: 60_000,
       onStdoutLine: (line) => this.logs.append(line, runtime === 'docker' ? 'Docker' : 'PM2'),
       onStderrLine: (line) => this.logs.append(line, 'Alerts', 'warn'),
@@ -271,6 +280,7 @@ export class TaskExecutor {
   async execute(input: ExecuteTaskInput): Promise<TaskExecutionResult> {
     await this.configRepository.hydrateProcessEnv();
     const model = await this.configRepository.loadProjectModel();
+    this.setServiceProcessEnv(model.env, model.definitions);
     const definition = resolveServiceDefinition(model.definitions, input);
     const lifecycleLevel = input.action === 'restart' || input.action === 'stop' ? 'warn' : 'info';
 
@@ -325,6 +335,7 @@ export class TaskExecutor {
   async executeWorkspaceLifecycle(action: WorkspaceLifecycleAction): Promise<WorkspaceLifecycleResult> {
     await this.configRepository.hydrateProcessEnv();
     const model = await this.configRepository.loadProjectModel();
+    this.setServiceProcessEnv(model.env, model.definitions);
     const steps: WorkspaceLifecycleStep[] = [];
     const enabledDefinitions = model.definitions.filter((definition) => definition.lifecycleState !== 'disabled' && definition.lifecycleState !== 'retired');
     const serviceDefinitions = action === 'up' ? enabledDefinitions : [...enabledDefinitions].reverse();
@@ -467,6 +478,7 @@ export class TaskExecutor {
     const processEnv = {
       ...process.env,
       ...env,
+      ...buildMcpEnvironment(this.root, env, []),
       ...(ports && surface === 'api' ? { LOCALLINK_API_PORT: String(ports.api) } : {}),
       ...(ports && surface === 'dashboard' && ports.dashboard
         ? { LOCALLINK_DASHBOARD_PORT: String(ports.dashboard) }
@@ -590,6 +602,20 @@ export class TaskExecutor {
     return {
       command: 'docker',
       args: ['compose', action, serviceName],
+    };
+  }
+
+  private serviceProcessEnv?: Record<string, string>;
+
+  private buildServiceProcessEnv(): Record<string, string> {
+    return this.serviceProcessEnv || stringProcessEnv();
+  }
+
+  private setServiceProcessEnv(env: Record<string, string>, definitions: ServiceDefinition[]): void {
+    this.serviceProcessEnv = {
+      ...stringProcessEnv(),
+      ...env,
+      ...buildMcpEnvironment(this.root, env, definitions),
     };
   }
 }

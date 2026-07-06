@@ -10,7 +10,7 @@ export const TARGET_FILES = [
 ] as const;
 
 export type TargetFile = (typeof TARGET_FILES)[number];
-export type ServiceGroup = 'docker' | 'pm2' | 'windows' | 'pwa';
+export type ServiceGroup = 'docker' | 'pm2' | 'windows' | 'pwa' | 'mcp';
 export type TaskRuntime = 'docker' | 'pm2' | 'taskfile';
 export type TaskAction = 'start' | 'stop' | 'restart' | 'up';
 export type WorkspaceLifecycleAction = 'up' | 'down';
@@ -214,6 +214,30 @@ export interface ExtensionWorkspace {
   extensions: ExtensionRecord[];
 }
 
+export interface McpServerRecord {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http' | 'sse' | 'unknown';
+  status: 'running' | 'stopped' | 'degraded' | 'unknown';
+  statusLabel: string;
+  statusTone: StatusTone;
+  detail: string;
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  url?: string;
+  serviceName?: string;
+  runtimeName?: string;
+  env?: Record<string, string>;
+}
+
+export interface McpWorkspace {
+  summary: StatCard[];
+  servers: McpServerRecord[];
+  registryPath: string;
+  env: Record<string, string>;
+}
+
 export interface DashboardState {
   app: {
     name: string;
@@ -247,6 +271,7 @@ export interface DashboardState {
   resources: ResourceDashboard;
   toolWorkspace?: ToolWorkspace;
   extensions?: ExtensionWorkspace;
+  mcp?: McpWorkspace;
   constraints: InfoCard[];
   timeline: InfoCard[];
 }
