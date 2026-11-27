@@ -160,6 +160,81 @@ test('TaskExecutor does not start a service when a dependency fails', async () =
   ]);
 });
 
+test('overlapping lifecycle requests keep their original Compose project', { timeout: 5_000 }, async (t) => {
+  const root = await createTempProject();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const config = new ConfigRepository(root, false);
+  const originalProject = process.env.COMPOSE_PROJECT_NAME;
+  t.after(() => {
+    if (originalProject === undefined) delete process.env.COMPOSE_PROJECT_NAME;
+    else process.env.COMPOSE_PROJECT_NAME = originalProject;
+  });
+  await fs.writeFile(path.join(root, 'docker-compose.yml'), 'services:\n  api:\n    image: example/api\n');
+  await fs.writeFile(path.join(root, '.env'), 'COMPOSE_PROJECT_NAME=first_project\n');
+
+  const firstProbeStarted = Promise.withResolvers<void>();
+  const resumeFirstProbe = Promise.withResolvers<void>();
+  const projects: Array<string | undefined> = [];
+  const daemonProbeProjects: Array<string | undefined> = [];
+  let probing = false;
+  const commandRunner: CommandRunner = async (command, args, options) => {
+    if (command === 'docker' && args[1] === 'stop') {
+      projects.push(options?.env?.COMPOSE_PROJECT_NAME);
+    } else if (command === 'docker' && args[0] === 'info') {
+      daemonProbeProjects.push(options?.env?.COMPOSE_PROJECT_NAME);
+    } else if (command === 'docker' && !probing) {
+      probing = true;
+      firstProbeStarted.resolve();
+      await resumeFirstProbe.promise;
+    }
+    return commandResult();
+  };
+  const executor = new TaskExecutor(root, config, new LogBroker(), commandRunner);
+  const input = { runtime: 'docker', serviceName: 'api', action: 'stop' } as const;
+  const firstRequest = executor.execute(input);
+  try {
+    await Promise.race([firstProbeStarted.promise, firstRequest]);
+    await fs.writeFile(path.join(root, '.env'), 'COMPOSE_PROJECT_NAME=second_project\n');
+    assert.equal((await executor.execute(input)).ok, true);
+  } finally {
+    resumeFirstProbe.resolve();
+    await firstRequest;
+  }
+
+  assert.equal((await firstRequest).ok, true);
+  assert.deepEqual(daemonProbeProjects, ['second_project', 'first_project']);
+  assert.deepEqual(projects, ['second_project', 'first_project']);
+});
+
+test('TaskExecutor preserves the workspace environment when trying alternate Taskfile names', async (t) => {
+  const root = await createTempProject();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(path.join(root, 'locallink.services.yml'), [
+    'services:',
+    '  - name: File Indexer',
+    '    group: windows',
+    '    runtime: taskfile',
+    '    taskName: indexer',
+  ].join('\n'));
+
+  const calls: Array<{ name: string; env?: NodeJS.ProcessEnv }> = [];
+  const commandRunner: CommandRunner = async (command, args, options) => {
+    if (command === 'task') {
+      calls.push({ name: args[0], env: options?.env });
+      if (args[0] === 'indexer:start') {
+        return commandResult({ ok: false, code: 1, stderr: 'Task "indexer:start" does not exist' });
+      }
+    }
+    return commandResult();
+  };
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
+  const result = await executor.execute({ runtime: 'taskfile', serviceName: 'File Indexer', action: 'start' });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.map(({ name }) => name), ['--version', 'indexer:start', 'start:indexer']);
+  assert.ok(calls.every(({ env }) => env?.PM2_HOME === path.join(root, '.locallink', 'pm2')));
+});
+
 test('TaskExecutor derives a PM2 launch from an app-owned Dockerfile.locallink', async () => {
   const root = await createTempProject();
   await fs.writeFile(path.join(root, 'ecosystem.config.js'), 'module.exports = { apps: [] };\n', 'utf8');

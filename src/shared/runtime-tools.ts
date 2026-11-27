@@ -96,6 +96,7 @@ export async function probeExternalTool(
 
   if (key === 'docker') {
     const daemonResult = await commandRunner('docker', ['info', '--format', '{{json .ServerVersion}}'], {
+      ...commandOptions,
       timeoutMs: 2_500,
     });
 

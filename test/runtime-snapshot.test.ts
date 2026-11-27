@@ -168,6 +168,30 @@ test('RuntimeResolver marks declared Docker and PM2 services down when managers 
   assert.match(state.app.scope, /locallink-runtime-snapshot-/);
 });
 
+test('RuntimeResolver attributes Docker state to the exact Compose service', async (t) => {
+  const root = await createTempProject();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const rows = [
+    { Service: 'postgres-backup', Name: 'workspace-postgres-backup-1', State: 'running' },
+  ];
+  const commandRunner: CommandRunner = async (command, args) => {
+    if (command === 'docker' && args[0] === 'compose') {
+      return commandResult({ stdout: JSON.stringify(rows) });
+    }
+    return commandResult();
+  };
+  const postgres = async () => (await buildState(root, commandRunner)).services
+    .find((service) => service.name === 'Postgres Compose');
+
+  assert.equal((await postgres())?.status, 'stopped');
+
+  rows.push({ Service: 'postgres', Name: 'workspace-postgres-1', State: 'restarting' });
+  assert.equal((await postgres())?.status, 'degraded');
+
+  rows[1] = { Service: '', Name: 'workspace-postgres-1', State: 'running' };
+  assert.equal((await postgres())?.status, 'running');
+});
+
 test('RuntimeResolver surfaces edge URLs for a service installed while the web server is running', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'locallink-edge-install-'));
   await fs.mkdir(path.join(root, 'public'), { recursive: true });

@@ -4,6 +4,7 @@ import type {
   ExecuteTaskInput,
   Pm2WorkspaceAction,
   Pm2WorkspaceExecutionResult,
+  ProjectModel,
   ServiceDefinition,
   TaskAction,
   TaskExecutionResult,
@@ -171,7 +172,11 @@ export class TaskExecutor {
     await prepareRuntimeIsolation(definition, this.commandRunner);
   }
 
-  private async executeTaskfile(definition: ServiceDefinition, action: TaskAction): Promise<TaskExecutionResult> {
+  private async executeTaskfile(
+    definition: ServiceDefinition,
+    action: TaskAction,
+    processEnv: NodeJS.ProcessEnv,
+  ): Promise<TaskExecutionResult> {
     const taskName = definition.taskName || definition.runtimeName || definition.name;
     const candidates = taskCandidates(taskName, action);
     let lastResult: TaskExecutionResult | undefined;
@@ -179,7 +184,7 @@ export class TaskExecutor {
     for (const candidate of candidates) {
       const result = await this.commandRunner('task', [candidate], {
         cwd: this.root,
-        env: this.buildServiceProcessEnv(),
+        env: processEnv,
         timeoutMs: 60_000,
       });
       lastResult = {
@@ -219,10 +224,11 @@ export class TaskExecutor {
     args: string[],
     action: TaskAction,
     serviceName: string,
+    processEnv: NodeJS.ProcessEnv,
   ): Promise<TaskExecutionResult> {
     const execution = await this.commandRunner(command, args, {
       cwd: this.root,
-      env: this.buildServiceProcessEnv(),
+      env: processEnv,
       timeoutMs: 60_000,
       onStdoutLine: (line) => this.logs.append(line, runtime === 'docker' ? 'Docker' : 'PM2'),
       onStderrLine: (line) => this.logs.append(line, 'Alerts', 'warn'),
@@ -240,7 +246,11 @@ export class TaskExecutor {
     };
   }
 
-  private async executePm2(definition: ServiceDefinition, action: TaskAction): Promise<TaskExecutionResult> {
+  private async executePm2(
+    definition: ServiceDefinition,
+    action: TaskAction,
+    processEnv: NodeJS.ProcessEnv,
+  ): Promise<TaskExecutionResult> {
     const serviceName = definition.runtimeName || definition.name;
     const ecosystemPath = this.configRepository.getFilePath('ecosystem.config.js');
     const startArgs = ['start', ecosystemPath, '--only', serviceName, '--update-env'];
@@ -268,7 +278,7 @@ export class TaskExecutor {
       }
       const current = await this.commandRunner('pm2', ['jlist'], {
         cwd: this.root,
-        env: this.buildServiceProcessEnv(),
+        env: processEnv,
         timeoutMs: 5_000,
       });
       if (!current.ok) {
@@ -304,6 +314,7 @@ export class TaskExecutor {
           ['delete', serviceName],
           action,
           definition.name,
+          processEnv,
         );
         if (!deleted.ok) {
           return deleted;
@@ -321,14 +332,14 @@ export class TaskExecutor {
         }
       }
 
-      const started = await this.runLifecycleCommand('pm2', 'pm2', fallbackStartArgs, action, definition.name);
+      const started = await this.runLifecycleCommand('pm2', 'pm2', fallbackStartArgs, action, definition.name, processEnv);
       if (!started.ok) {
         return started;
       }
-      return this.verifyPm2Replacement(definition, action, started, previousPid);
+      return this.verifyPm2Replacement(definition, action, started, processEnv, previousPid);
     }
 
-    return this.runLifecycleCommand('pm2', 'pm2', [action, serviceName], action, definition.name);
+    return this.runLifecycleCommand('pm2', 'pm2', [action, serviceName], action, definition.name, processEnv);
   }
 
   private pm2Failure(
@@ -353,6 +364,7 @@ export class TaskExecutor {
     definition: ServiceDefinition,
     action: TaskAction,
     started: TaskExecutionResult,
+    processEnv: NodeJS.ProcessEnv,
     previousPid?: number,
   ): Promise<TaskExecutionResult> {
     let lastResult: Awaited<ReturnType<CommandRunner>> | undefined;
@@ -360,13 +372,13 @@ export class TaskExecutor {
     const readinessPort = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort <= 65_535
       ? configuredPort
       : undefined;
-    const configuredHost = this.buildServiceProcessEnv().LOCALLINK_BIND_HOST || '127.0.0.1';
+    const configuredHost = processEnv.LOCALLINK_BIND_HOST || '127.0.0.1';
     const readinessHost = configuredHost === '0.0.0.0' || configuredHost === '::' ? '127.0.0.1' : configuredHost;
 
     for (let attempt = 0; attempt < 50; attempt += 1) {
       lastResult = await this.commandRunner('pm2', ['jlist'], {
         cwd: this.root,
-        env: this.buildServiceProcessEnv(),
+        env: processEnv,
         timeoutMs: 5_000,
       });
       if (lastResult.ok) {
@@ -406,16 +418,16 @@ export class TaskExecutor {
   async execute(input: ExecuteTaskInput): Promise<TaskExecutionResult> {
     await this.configRepository.hydrateProcessEnv();
     const model = await this.configRepository.loadProjectModel();
-    this.setServiceProcessEnv(model.env);
     const definition = resolveServiceDefinition(model.definitions, input);
-    return this.executeResolved(input, model.definitions, definition, model.env, new Set(), new Set());
+    const processEnv = buildWorkspaceProcessEnv(this.root, model.env);
+    return this.executeResolved(input, definition, model, processEnv, new Set(), new Set());
   }
 
   private async executeResolved(
     input: ExecuteTaskInput,
-    definitions: ServiceDefinition[],
     definition: ServiceDefinition,
-    modelEnv: Record<string, string>,
+    model: ProjectModel,
+    processEnv: NodeJS.ProcessEnv,
     visiting: Set<string>,
     started: Set<string>,
   ): Promise<TaskExecutionResult> {
@@ -447,16 +459,16 @@ export class TaskExecutor {
       if (this.startsService(input.action)) {
         const dependencyAction: TaskAction = input.action === 'up' ? 'up' : 'start';
         for (const dependencyReference of definition.dependsOn || []) {
-          const dependency = this.resolveDependency(definitions, dependencyReference, definition);
+          const dependency = this.resolveDependency(model.definitions, dependencyReference, definition);
           const dependencyResult = await this.executeResolved(
             {
               runtime: dependency.runtime || input.runtime,
               serviceName: dependency.name,
               action: dependencyAction,
             },
-            definitions,
             dependency,
-            modelEnv,
+            model,
+            processEnv,
             visiting,
             started,
           );
@@ -478,7 +490,7 @@ export class TaskExecutor {
         }
       }
 
-      const result = await this.executeSingle(input, definition, modelEnv);
+      const result = await this.executeSingle(input, definition, model, processEnv);
       if (result.ok && this.startsService(input.action)) {
         started.add(definitionKey);
       }
@@ -519,7 +531,8 @@ export class TaskExecutor {
   private async executeSingle(
     input: ExecuteTaskInput,
     definition: ServiceDefinition,
-    modelEnv: Record<string, string>,
+    model: ProjectModel,
+    processEnv: NodeJS.ProcessEnv,
   ): Promise<TaskExecutionResult> {
     if (input.action === 'reload' && input.runtime !== 'pm2') {
       throw new AppError(
@@ -541,19 +554,18 @@ export class TaskExecutor {
 
     let result: TaskExecutionResult;
     if (input.runtime === 'taskfile') {
-      await this.ensureRuntimeAvailable(input.runtime);
-      result = await this.executeTaskfile(definition, input.action);
+      await this.ensureRuntimeAvailable(input.runtime, processEnv);
+      result = await this.executeTaskfile(definition, input.action, processEnv);
     } else if (input.runtime === 'pm2') {
       let guardedResult;
       try {
         guardedResult = await withPm2WorkspaceLock(
           this.root,
-          modelEnv,
+          model.env,
           { allowSpawn: input.action !== 'stop' },
-          async (processEnv) => {
-            this.serviceProcessEnv = processEnv;
-            await this.ensureRuntimeAvailable(input.runtime, processEnv);
-            return this.executePm2(definition, input.action);
+          async (pm2Env) => {
+            await this.ensureRuntimeAvailable(input.runtime, pm2Env);
+            return this.executePm2(definition, input.action, pm2Env);
           },
         );
       } catch (error) {
@@ -575,7 +587,7 @@ export class TaskExecutor {
         stderr: '',
       };
       if (result.ok) {
-        const saved = await this.executePm2WorkspaceAction('save');
+        const saved = await this.runPm2WorkspaceAction('save', model);
         if (!saved.ok) {
           result = {
             ...result,
@@ -588,7 +600,7 @@ export class TaskExecutor {
         }
       }
     } else {
-      await this.ensureRuntimeAvailable(input.runtime);
+      await this.ensureRuntimeAvailable(input.runtime, processEnv);
       const command = this.buildDockerCommand(definition, input.action);
       result = await this.runLifecycleCommand(
         input.runtime,
@@ -596,6 +608,7 @@ export class TaskExecutor {
         command.args,
         input.action,
         definition.name,
+        processEnv,
       );
     }
 
@@ -624,6 +637,13 @@ export class TaskExecutor {
   async executePm2WorkspaceAction(action: Pm2WorkspaceAction): Promise<Pm2WorkspaceExecutionResult> {
     await this.configRepository.hydrateProcessEnv();
     const model = await this.configRepository.loadProjectModel();
+    return this.runPm2WorkspaceAction(action, model);
+  }
+
+  private async runPm2WorkspaceAction(
+    action: Pm2WorkspaceAction,
+    model: ProjectModel,
+  ): Promise<Pm2WorkspaceExecutionResult> {
     let guardedResult;
     try {
       guardedResult = await withPm2WorkspaceLock(
@@ -735,18 +755,6 @@ export class TaskExecutor {
 
     const blueprint = await readDockerfileBlueprint(definition.dockerfilePath);
     return blueprint?.command ? pm2LaunchFromCommand(blueprint.command) : undefined;
-  }
-
-  private serviceProcessEnv?: NodeJS.ProcessEnv;
-
-  private buildServiceProcessEnv(): NodeJS.ProcessEnv {
-    return this.serviceProcessEnv || Object.fromEntries(
-      Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-    );
-  }
-
-  private setServiceProcessEnv(env: Record<string, string>): void {
-    this.serviceProcessEnv = buildWorkspaceProcessEnv(this.root, env);
   }
 
   private buildDockerCommand(definition: ServiceDefinition, action: TaskAction) {
