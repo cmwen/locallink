@@ -18,6 +18,7 @@ import {
   planObservability,
   queueVersionUpdate,
   readDashboardState,
+  readHostedApps,
   readWorkspaceState,
   requestPort,
   reviewProcessTermination,
@@ -37,6 +38,8 @@ import type {
   ServiceRecord,
   TaskAction,
 } from './types';
+import type { HostedAppsReport } from '../../src/shared/contracts';
+import { filterHostedApps, HostedApps } from './HostedApps';
 import {
   filterServices,
   matchesWorkspaceQuery,
@@ -149,6 +152,8 @@ export function App() {
   const [liveLogs, setLiveLogs] = useState<LogEntry[]>([]);
   const [status, setStatus] = useState('Loading workspace snapshot...');
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [hostedReport, setHostedReport] = useState<HostedAppsReport>();
+  const [hostedUnavailable, setHostedUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [addTempOpen, setAddTempOpen] = useState(false);
   const [tempServices, setTempServices] = useState<ServiceRecord[]>([]);
@@ -169,6 +174,12 @@ export function App() {
   const services = useMemo(() => [...state.services, ...tempServices], [state.services, tempServices]);
   const logs = useMemo(() => [...liveLogs, ...state.logs].slice(0, 180), [liveLogs, state.logs]);
   const query = queries[view];
+  const showHostedApps = view === 'current' || view === 'extensions';
+  const hostedMatches = filterHostedApps(hostedReport, query);
+  const hostedApps = showHostedApps && source === 'api'
+    && (hostedMatches.apps.length || hostedMatches.issues.length || hostedUnavailable)
+    ? <HostedApps {...hostedMatches} unavailable={hostedUnavailable} />
+    : null;
 
   function setActiveQuery(value: string) {
     setQueries((current) => ({ ...current, [view]: value }));
@@ -191,6 +202,21 @@ export function App() {
   useEffect(() => {
     void refreshState();
   }, []);
+
+  useEffect(() => {
+    if (source !== 'api' || !showHostedApps) return;
+    const controller = new AbortController();
+    void readHostedApps(controller.signal)
+      .then((report) => {
+        if (controller.signal.aborted) return;
+        setHostedReport(report);
+        setHostedUnavailable(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHostedUnavailable(true);
+      });
+    return () => controller.abort();
+  }, [source, showHostedApps, lastUpdatedAt]);
 
   useEffect(() => {
     if (view !== 'resources' || source !== 'api') return undefined;
@@ -690,6 +716,7 @@ export function App() {
 
       {view === 'current' ? (
         <CurrentWorkspace
+          hostedApps={hostedApps}
           services={services}
           filteredServices={filteredServices}
           selectedService={selectedService}
@@ -718,6 +745,7 @@ export function App() {
 
       {view === 'extensions' ? (
         <ExtensionsWorkspace
+          hostedApps={hostedApps}
           state={state}
           services={services}
           updateQueued={updateQueued}
@@ -908,6 +936,7 @@ function Topbar({
 }
 
 interface CurrentWorkspaceProps {
+  hostedApps: React.ReactNode;
   services: ServiceRecord[];
   filteredServices: ServiceRecord[];
   selectedService?: ServiceRecord;
@@ -929,6 +958,7 @@ interface CurrentWorkspaceProps {
 }
 
 function CurrentWorkspace({
+  hostedApps,
   services,
   filteredServices,
   selectedService,
@@ -1003,7 +1033,7 @@ function CurrentWorkspace({
             })}
             {!loading && filteredServices.length === 0 ? (
               <div className="service empty-service ff-empty-state">
-                <strong>No matching services</strong>
+                <strong>No matching local services</strong>
                 <span>Clear search or choose another health filter.</span>
               </div>
             ) : null}
@@ -1026,6 +1056,7 @@ function CurrentWorkspace({
             <article className="detail-grid empty-panel">{loading ? 'Loading workspace snapshot...' : 'No service selected.'}</article>
           )}
         </section>
+        {hostedApps}
       </div>
     </main>
   );
@@ -1234,6 +1265,7 @@ function ServiceDetail({
 }
 
 function ExtensionsWorkspace({
+  hostedApps,
   state,
   services,
   updateQueued,
@@ -1251,6 +1283,7 @@ function ExtensionsWorkspace({
   queueUpdate,
   openService,
 }: {
+  hostedApps: React.ReactNode;
   state: DashboardState;
   services: ServiceRecord[];
   updateQueued: boolean;
@@ -1287,7 +1320,7 @@ function ExtensionsWorkspace({
   const showConfig = matchesWorkspaceQuery(query, 'extension config', 'dashboard', 'proxy', 'pocket id', 'identity provider', 'tailscale serve', 'network edge', 'openobserve', 'observability', 'otel', state.phase2.summary);
   const showPorts = ports.length > 0 || matchesWorkspaceQuery(query, 'port list', 'configured ports', 'next open port');
   const showVersion = matchesWorkspaceQuery(query, 'version workflow', 'CLI 0.12.4 0.13.0', 'schedule update', 'cancel update');
-  const hasResults = visibleExtensions.length > 0 || showConfig || showPorts || showVersion;
+  const hasResults = visibleExtensions.length > 0 || showConfig || showPorts || showVersion || Boolean(hostedApps);
   const edgeCandidates = extensionPlan?.selection.available
     || services.filter((service) => Boolean(service.port && service.port !== '—')).map((service) => ({ id: service.id, name: service.name, port: service.port }));
 
@@ -1301,6 +1334,7 @@ function ExtensionsWorkspace({
         <span className="pill ff-pill" data-ff-tone="success">declared per workspace</span>
       </div>
       <div className="pane-body stack">
+        {hostedApps}
         {visibleExtensions.length > 0 ? (
           <section className="extension-row" aria-label="Connections">
             {visibleExtensions.map((extension) => (

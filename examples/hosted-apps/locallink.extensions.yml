@@ -1,0 +1,68 @@
+# Add these entries to your workspace manifest. Replace example URLs and IDs.
+extensions:
+  - id: cloudflare
+    name: Cloudflare
+    kind: hosted-provider
+    adapter: cloudflare
+    tokenEnv: CLOUDFLARE_API_TOKEN
+
+  - id: chatgpt-sites
+    name: ChatGPT Sites
+    kind: hosted-provider
+    adapter: chatgpt-sites
+
+hostedApps:
+  - id: clef-tagger
+    name: Clef Tagger
+    url: https://clef.example.com/
+    access: restricted
+    resources:
+      - id: classifier
+        extension: cloudflare
+        kind: worker
+        accountId: your-account-id
+        script: clef-tagger
+        environment: production
+
+  - id: openrouter-chat
+    name: OpenRouter Chat
+    url: https://chat.example.com/
+    access: restricted
+    resources:
+      - id: frontend
+        extension: cloudflare
+        kind: pages
+        accountId: your-account-id
+        project: openrouter-chat
+        environment: production
+      - id: api
+        extension: cloudflare
+        kind: worker
+        accountId: your-account-id
+        script: openrouter-chat-api
+        environment: production
+
+  - id: luma
+    name: Luma Image Studio
+    url: https://gpt.example.com/
+    access: public
+    resources:
+      - id: site
+        extension: chatgpt-sites
+        kind: site
+        projectId: your-luma-project-id
+      - id: custom-domain
+        extension: cloudflare
+        kind: dns
+        zoneId: your-zone-id
+        recordName: gpt.example.com
+
+  - id: ai-cost-lens
+    name: AI Cost Lens
+    url: https://cost.example.com/
+    access: restricted
+    resources:
+      - id: site
+        extension: chatgpt-sites
+        kind: site
+        projectId: your-cost-lens-project-id

@@ -1518,3 +1518,8 @@ button.dependency-tag.link:hover {
     display: none;
   }
 }
+.hosted-apps { margin-top: 20px; }
+.hosted-apps h3 { margin: 0; }
+.hosted-resources { display: grid; gap: 12px; padding-left: 0; list-style: none; }
+.hosted-resources > li { padding-top: 10px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.hosted-resources details ul { margin-top: 6px; padding-left: 20px; }

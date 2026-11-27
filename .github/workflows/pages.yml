@@ -46,6 +46,12 @@ jobs:
       - name: Build dashboard assets
         run: pnpm build
 
+      - name: Install Chromium for end-to-end tests
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run dashboard end-to-end tests
+        run: pnpm test:e2e
+
       - name: Prepare Pages artifact
         run: touch dist/public/.nojekyll
 

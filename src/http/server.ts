@@ -156,6 +156,11 @@ export function createHttpServer(context: AppContext) {
     return context.readExtensionLifecycle();
   });
 
+  app.get('/api/hosted-apps', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return context.readHostedApps();
+  });
+
   app.get('/api/onboarding', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
     return context.readOnboardingReport();

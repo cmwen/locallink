@@ -18,7 +18,7 @@ export type LogLevel = 'info' | 'warn' | 'error';
 export type DiagnosticStatus = 'ok' | 'warn' | 'error';
 export type ResourceScope = 'workspace' | 'host';
 export type AttributionConfidence = 'exact' | 'heuristic' | 'unknown';
-export type ExtensionKind = 'dashboard' | 'reverse-proxy' | 'network-edge' | 'identity-provider' | 'observability' | 'custom';
+export type ExtensionKind = 'dashboard' | 'reverse-proxy' | 'network-edge' | 'identity-provider' | 'observability' | 'hosted-provider' | 'custom';
 export type ExtensionStatus = 'ready' | 'setup' | 'disabled';
 export type ExtensionLifecycleState =
   | 'available'
@@ -246,11 +246,48 @@ export interface WorkspaceExtension {
   status: ExtensionStatus;
   command?: string;
   adapter?: string;
+  tokenEnv?: string;
   exposedPorts: string[];
   requiredEnv: string[];
   missingEnv: string[];
   dependsOn: string[];
   docsUrl?: string;
+}
+
+export type HostedResource =
+  | { id: string; extension: string; kind: 'worker'; accountId: string; script: string; environment: string }
+  | { id: string; extension: string; kind: 'pages'; accountId: string; project: string; environment: 'production' | 'preview' }
+  | { id: string; extension: string; kind: 'dns'; zoneId: string; recordName: string }
+  | { id: string; extension: string; kind: 'site'; projectId: string };
+
+export interface HostedApp {
+  id: string;
+  name: string;
+  url: string;
+  manageUrl?: string;
+  access?: 'public' | 'restricted';
+  probe: boolean;
+  resources: HostedResource[];
+}
+
+export interface HostedEndpointObservation {
+  state: 'unchecked' | 'reachable' | 'restricted' | 'redirected' | 'unhealthy' | 'unavailable';
+  statusCode?: number;
+}
+
+export interface HostedResourceObservation {
+  state: 'disabled' | 'configuration-required' | 'provider-managed' | 'unknown' | 'absent' | 'observed';
+  detail: string;
+  deployments?: { id: string; createdAt: string; state: string }[];
+}
+
+export interface HostedAppsReport {
+  checkedAt: string;
+  issues: string[];
+  apps: (Omit<HostedApp, 'probe' | 'resources'> & {
+    endpoint: HostedEndpointObservation;
+    resources: (HostedResource & { observation: HostedResourceObservation })[];
+  })[];
 }
 
 export interface ExtensionLifecycleCheck {
@@ -594,4 +631,5 @@ export interface ProjectModel {
   env: Record<string, string>;
   definitions: ServiceDefinition[];
   extensions: WorkspaceExtension[];
+  hostedApps?: { apps: HostedApp[]; issues: string[] };
 }

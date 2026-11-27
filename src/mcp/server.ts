@@ -29,7 +29,7 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
     },
     {
       instructions:
-        'LocalLink exposes local-only workspace blueprints, port allocation, and lifecycle controls for docker-compose, PM2, and taskfile-backed workflows.',
+        'LocalLink exposes workspace blueprints, port allocation, lifecycle controls for docker-compose, PM2, and taskfile-backed workflows, and read-only hosted app status.',
     },
   );
 
@@ -188,6 +188,15 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
     'apply_access_profile_caddy',
     { description: 'Validate and apply all ready Caddy-backed custom-domain and LAN mDNS routes through the shared managed Caddyfile.' },
     async () => textResponse(JSON.stringify(await context.applyAccessProfileCaddy(), null, 2)),
+  );
+
+  server.registerTool(
+    'read_hosted_apps',
+    {
+      description: 'Read the workspace hosted app inventory, endpoint observations, and read-only provider status.',
+      annotations: { readOnlyHint: true },
+    },
+    async () => textResponse(JSON.stringify(await context.readHostedApps(), null, 2)),
   );
 
   server.registerTool(

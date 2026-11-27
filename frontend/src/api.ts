@@ -1,3 +1,4 @@
+import type { HostedAppsReport } from '../../src/shared/contracts';
 import type {
   DashboardState,
   ExtensionLifecycleRecord,
@@ -258,6 +259,10 @@ export async function readDashboardState(): Promise<{ state: DashboardState; sou
     const state = await fetchJson<DashboardState>('./assets/data/mock-state.json');
     return { state: normalizeState(state), source: 'mock' };
   }
+}
+
+export function readHostedApps(signal: AbortSignal): Promise<HostedAppsReport> {
+  return fetchJson('./api/hosted-apps', { signal });
 }
 
 export async function requestPort(startFrom: number, service = 'workspace allocation'): Promise<PortResolution> {

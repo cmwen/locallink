@@ -116,7 +116,7 @@ export interface Phase2Advisor {
 export interface WorkspaceExtension {
   id: string;
   name: string;
-  kind: 'dashboard' | 'reverse-proxy' | 'network-edge' | 'identity-provider' | 'observability' | 'custom';
+  kind: 'dashboard' | 'reverse-proxy' | 'network-edge' | 'identity-provider' | 'observability' | 'hosted-provider' | 'custom';
   enabled: boolean;
   detail: string;
   status: 'ready' | 'setup' | 'disabled';

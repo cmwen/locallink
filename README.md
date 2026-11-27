@@ -259,6 +259,39 @@ Private Edge declarations name their route adapter explicitly. `adapter: tailsca
 
 For native Docker Engine shared-sidecar Caddy, declare `extra_hosts: ["host.docker.internal:host-gateway"]` on the Caddy service; Docker Desktop supplies this alias automatically.
 
+### Hosted apps
+
+Register existing external apps in `locallink.extensions.yml`. A
+`hosted-provider` extension selects the provider adapter, and each
+`hostedApps` entry adds one app to Services and Connections. An app can
+reference several provider resources, such as a Pages frontend and a Worker
+API, or a ChatGPT Site and its Cloudflare DNS record. Start with the
+[example manifest](examples/hosted-apps/locallink.extensions.yml).
+
+- Cloudflare reads recent Worker or Pages deployments and DNS record presence.
+  Set the extension's token environment variable in the workspace `.env`.
+  Scope the token to the accounts and zones involved, with
+  Workers Scripts Read, Pages Read, or DNS Read as needed. Use the full deployed
+  script name for a Worker environment. Its `environment` is a display label.
+- ChatGPT Sites records the published URL and project ID. Add `manageUrl` for a
+  direct link to the provider UI. Site deployments are managed in ChatGPT.
+- Set `probe: true` to run a credential-free HEAD request against the app's
+  HTTPS URL on port 443. LocalLink reports sign-in responses and redirects
+  separately and leaves redirects unfollowed. Probe results describe what the
+  LocalLink host can reach. The optional `access` field describes intended access.
+
+The inventory is read-only and also available through `GET /api/hosted-apps` and
+the `read_hosted_apps` MCP tool.
+
+The dashboard end-to-end tests use Chromium and a temporary workspace. The
+Cloudflare responses are fixtures, so the tests run without provider credentials.
+
+```sh
+pnpm exec playwright install chromium
+pnpm build
+pnpm test:e2e
+```
+
 ### Run the MCP server directly
 
 ```bash
@@ -336,6 +369,7 @@ All dashboard APIs are local-only and served from the same process as the UI.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/state` | Rebuilds the current dashboard snapshot from external runtime managers: services, ports, PWA status, logs, and constraints. |
+| `GET` | `/api/hosted-apps` | Returns declared hosted apps, endpoint observations, and read-only provider status. |
 | `GET` | `/api/extensions` | Separates available capabilities, workspace declarations, host installation, manual onboarding, configuration, and runtime health. |
 | `GET` | `/api/onboarding` | Consolidates core readiness plus automatic, manual, blocked, and optional foundation onboarding work. |
 | `GET` | `/api/services/:selector/contract` | Returns the selected service’s secret-free Private Edge, OIDC, and OpenTelemetry integration contract. |

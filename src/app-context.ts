@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { ConfigRepository } from './config/files';
+import { reportHostedApps } from './extensions/hosted-apps';
 import { buildExtensionLifecycles } from './extensions/lifecycle';
 import {
   IdentityPlanner,
@@ -348,6 +349,10 @@ export class AppContext {
 
   async readInfraConfig(): Promise<InfraConfigView> {
     return this.configRepository.readInfraConfig();
+  }
+
+  async readHostedApps() {
+    return reportHostedApps(await this.configRepository.loadProjectModel());
   }
 
   async readExtensionLifecycle(): Promise<ExtensionLifecycleRecord[]> {

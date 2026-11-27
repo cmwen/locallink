@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { parse, print, types } from 'recast';
 import { YAMLMap, YAMLSeq, parseDocument } from 'yaml';
 
+import { readHostedApps } from '../extensions/hosted-config';
 import {
   TARGET_FILES,
   type ComposePatch,
@@ -608,22 +609,27 @@ function extensionDefaultDetail(kind: WorkspaceExtension['kind']): string {
     case 'network-edge': return 'Publishes selected services privately to an authenticated tailnet.';
     case 'identity-provider': return 'Provides application-level OIDC sign-in after the network gate.';
     case 'observability': return 'Collects runtime telemetry for the workspace.';
+    case 'hosted-provider': return 'Connects hosted app resources to the workspace inventory.';
     default: return 'Optional workspace capability declared through LocalLink.';
   }
 }
 
-function buildExtensionDefinitions(raw: string, env: Record<string, string>): WorkspaceExtension[] {
-  if (!raw.trim()) return [];
-
-  const parsed = parseDocument(raw).toJS() as { extensions?: unknown };
-  const extensions = Array.isArray(parsed?.extensions) ? parsed.extensions : [];
-  return extensions
+function buildExtensionDefinitions(input: unknown, env: Record<string, string>): WorkspaceExtension[] {
+  if (!Array.isArray(input)) return [];
+  return input
     .filter((extension): extension is Record<string, unknown> => !!extension && typeof extension === 'object')
     .map((extension) => {
       const id = typeof extension.id === 'string' ? extension.id : slugify(String(extension.name || 'extension'));
       const kind = (typeof extension.kind === 'string' ? extension.kind : 'custom') as WorkspaceExtension['kind'];
       const enabled = extension.enabled !== false;
+      const adapter = typeof extension.adapter === 'string' ? extension.adapter : undefined;
+      const tokenEnv = kind === 'hosted-provider' && adapter === 'cloudflare'
+        ? typeof extension.tokenEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(extension.tokenEnv)
+          ? extension.tokenEnv
+          : 'CLOUDFLARE_API_TOKEN'
+        : undefined;
       const requiredEnv = normalizeMetadataList(extension.requiredEnv);
+      if (tokenEnv && !requiredEnv.includes(tokenEnv)) requiredEnv.push(tokenEnv);
       const missingEnv = requiredEnv.filter((key) => !isConfiguredEnvValue(env[key]));
       return {
         id,
@@ -633,7 +639,8 @@ function buildExtensionDefinitions(raw: string, env: Record<string, string>): Wo
         detail: typeof extension.detail === 'string' ? extension.detail : extensionDefaultDetail(kind),
         status: !enabled ? 'disabled' : missingEnv.length > 0 ? 'setup' : 'ready',
         command: typeof extension.command === 'string' ? extension.command : undefined,
-        adapter: typeof extension.adapter === 'string' ? extension.adapter : undefined,
+        adapter,
+        ...(tokenEnv ? { tokenEnv } : {}),
         exposedPorts: normalizeMetadataList(extension.exposedPorts).map((value) => resolveEnvValue(value, env)),
         requiredEnv,
         missingEnv,
@@ -1260,7 +1267,8 @@ export class ConfigRepository {
     );
     const ecosystemDefinitions = buildEcosystemDefinitions(ecosystemPath, ecosystemContent, env);
     const composeDefinitions = buildComposeDefinitions(composeContent, env);
-    const extensions = buildExtensionDefinitions(extensionsContent, env);
+    const extensionConfig = parseDocument(extensionsContent).toJS() as { extensions?: unknown; hostedApps?: unknown } | null;
+    const extensions = buildExtensionDefinitions(extensionConfig?.extensions, env);
 
     logDebug('Loaded workspace model.', {
       root: this.root,
@@ -1276,6 +1284,7 @@ export class ConfigRepository {
       env,
       definitions: [...serviceDefinitions, ...ecosystemDefinitions, ...composeDefinitions],
       extensions,
+      hostedApps: readHostedApps(extensionConfig?.hostedApps),
     };
   }
 

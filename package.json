@@ -23,6 +23,7 @@
   },
   "scripts": {
     "test": "node --test --import tsx test/**/*.test.ts",
+    "test:e2e": "playwright test",
     "build": "rm -rf public/assets/app && tsc -p frontend/tsconfig.json && vite build --config frontend/vite.config.ts && tsc -p tsconfig.json && rm -rf dist/public && mkdir -p dist && cp -r public dist/public",
     "build:frontend": "rm -rf public/assets/app && tsc -p frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
     "prepack": "pnpm build",
@@ -55,6 +56,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.64.1",
     "@types/node": "^26.1.1",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

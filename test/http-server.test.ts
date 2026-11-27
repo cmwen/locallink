@@ -85,6 +85,34 @@ test('HTTP server exposes the per-workspace extension lifecycle', async () => {
   await server.close();
 });
 
+test('HTTP server keeps hosted app reporting independent of the local runtime snapshot', async (t) => {
+  const root = await createTempProject();
+  const config = await fs.readFile(path.join('examples', 'hosted-apps', 'locallink.extensions.yml'), 'utf8');
+  await fs.writeFile(path.join(root, 'locallink.extensions.yml'), config.replace(
+    'tokenEnv: CLOUDFLARE_API_TOKEN',
+    'tokenEnv: LOCALLINK_MISSING_HOSTED_TEST_TOKEN',
+  ));
+  const context = new AppContext(root);
+  await context.initialize();
+  const server = context.createServer();
+  t.after(async () => {
+    await server.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const [hosted, state] = await Promise.all([
+    server.inject({ method: 'GET', url: '/api/hosted-apps' }),
+    server.inject({ method: 'GET', url: '/api/state' }),
+  ]);
+  assert.equal(hosted.statusCode, 200, hosted.body);
+  assert.equal(hosted.headers['cache-control'], 'no-store');
+  assert.equal(hosted.json().apps.length, 4);
+  assert.equal(hosted.json().apps[0].resources[0].observation.state, 'configuration-required');
+  assert.equal(hosted.json().apps[3].resources[0].observation.state, 'provider-managed');
+  assert.equal(state.statusCode, 200, state.body);
+  assert.ok(state.json().services.some(({ id }: { id: string }) => id === 'postgres'));
+});
+
 test('AppContext automatically reloads enabled Private Edge after a workspace declaration changes', async () => {
   const root = await createTempProject();
   await fs.writeFile(
