@@ -3,11 +3,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { inspectPm2Workspace, withPm2WorkspaceLock } from '../src/runtime/pm2-workspace';
 import { runCommand } from '../src/shared/utils';
 
-test('real PM2 serializes relative and absolute startup into one daemon', { timeout: 30_000 }, async (context) => {
+test('real PM2 serializes startup and restores a saved worker after a daemon exit', { timeout: 30_000 }, async (context) => {
   const available = await runCommand(process.platform === 'win32' ? 'where' : 'which', ['pm2'], {
     timeoutMs: 2_000,
   });
@@ -78,13 +79,43 @@ test('real PM2 serializes relative and absolute startup into one daemon', { time
       timeoutMs: 10_000,
     });
     assert.equal(saved.ok, true, saved.stderr);
-    const killed = await runCommand('pm2', ['kill'], {
-      cwd: root,
-      env: processEnv,
-      timeoutMs: 10_000,
-    });
-    assert.equal(killed.ok, true, killed.stderr);
+    if (process.platform === 'win32') {
+      const killed = await runCommand('pm2', ['kill'], {
+        cwd: root,
+        env: processEnv,
+        timeoutMs: 10_000,
+      });
+      assert.equal(killed.ok, true, killed.stderr);
+    } else {
+      const workers = await runCommand('pm2', ['jlist'], {
+        cwd: root,
+        env: processEnv,
+        timeoutMs: 10_000,
+      });
+      assert.equal(workers.ok, true, workers.stderr);
+      const workerPid = (JSON.parse(workers.stdout) as Array<{ name: string; pid: number }>)
+        .find((row) => row.name === 'real-pm2-worker')?.pid;
+      assert.ok(workerPid && workerPid > 0);
 
+      process.kill(inspection.daemonPids[0], 'SIGKILL');
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const state = await inspectPm2Workspace(root, { PM2_HOME: absoluteHome });
+        if (state.daemonPids.length === 0) {
+          break;
+        }
+        await delay(50);
+      }
+      // A machine shutdown also terminates the worker. PM2's daemon does not own it anymore.
+      process.kill(workerPid, 'SIGKILL');
+      const crashed = await inspectPm2Workspace(root, { PM2_HOME: absoluteHome });
+      assert.deepEqual(crashed.daemonPids, []);
+      assert.deepEqual(crashed.staleArtifacts.map((filePath) => path.basename(filePath)).sort(), [
+        'pm2.pid', 'pub.sock', 'rpc.sock',
+      ]);
+    }
+
+    const dumpPath = path.join(absoluteHome, 'dump.pm2');
+    const savedDump = await fs.readFile(dumpPath, 'utf8');
     const resurrected = await withPm2WorkspaceLock(
       root,
       { PM2_HOME: absoluteHome },
@@ -96,6 +127,7 @@ test('real PM2 serializes relative and absolute startup into one daemon', { time
       }),
     );
     assert.equal(resurrected?.ok, true, resurrected?.stderr);
+    assert.equal(await fs.readFile(dumpPath, 'utf8'), savedDump);
     const list = await runCommand('pm2', ['jlist'], {
       cwd: root,
       env: processEnv,
@@ -104,6 +136,8 @@ test('real PM2 serializes relative and absolute startup into one daemon', { time
     assert.equal(list.ok, true, list.stderr);
     const rows = JSON.parse(list.stdout) as Array<{ name?: string; pm2_env?: { status?: string } }>;
     assert.equal(rows.some((row) => row.name === 'real-pm2-worker' && row.pm2_env?.status === 'online'), true);
+    const recovered = await inspectPm2Workspace(root, { PM2_HOME: absoluteHome });
+    assert.equal(recovered.daemonPids.length, 1);
   } finally {
     if (initialized) {
       await runCommand('pm2', ['kill'], {

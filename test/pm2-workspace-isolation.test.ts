@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -61,29 +62,58 @@ test('canonical PM2 home resolves symlinked and normalized workspace paths ident
   );
 });
 
-test('stale PM2 daemon state refuses daemon creation', async () => {
+test('daemon creation recovers a stale PID and preserves the saved process list', {
+  skip: process.platform === 'win32',
+}, async () => {
   const root = await createWorkspace();
   const pm2Home = path.join(root, '.locallink', 'pm2');
+  const pidPath = path.join(pm2Home, 'pm2.pid');
+  const dumpPath = path.join(pm2Home, 'dump.pm2');
   await fs.mkdir(pm2Home, { recursive: true });
-  await fs.writeFile(path.join(pm2Home, 'pm2.pid'), '99999999\n', 'utf8');
+  await fs.writeFile(pidPath, '99999999\n', 'utf8');
+  await fs.writeFile(dumpPath, '[{"name":"saved-worker"}]', 'utf8');
 
-  await assert.rejects(
-    () => withPm2WorkspaceLock(
-      root,
-      { PM2_HOME: '.locallink/pm2' },
-      { allowSpawn: true },
-      async () => undefined,
-    ),
-    (error: unknown) => (
-      error instanceof Error
-      && 'code' in error
-      && error.code === 'PM2_STALE_DAEMON_STATE'
-    ),
+  const result = await withPm2WorkspaceLock(
+    root,
+    { PM2_HOME: '.locallink/pm2' },
+    { allowSpawn: true },
+    async () => {
+      await assert.rejects(fs.lstat(pidPath), { code: 'ENOENT' });
+      return fs.readFile(dumpPath, 'utf8');
+    },
   );
+  assert.equal(result, '[{"name":"saved-worker"}]');
 });
 
-test('read-only PM2 access does not spawn a daemon when none exists', async () => {
+test('daemon creation preserves a listening socket with no known PM2 daemon', {
+  skip: process.platform === 'win32',
+}, async (context) => {
   const root = await createWorkspace();
+  const pm2Home = path.join(root, '.locallink', 'pm2');
+  const pidPath = path.join(pm2Home, 'pm2.pid');
+  const socketPath = path.join(pm2Home, 'pub.sock');
+  await fs.mkdir(pm2Home, { recursive: true });
+  await fs.writeFile(pidPath, '99999999\n', 'utf8');
+  const server = net.createServer((socket) => socket.end());
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socketPath, resolve));
+  context.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  await assert.rejects(
+    () => withPm2WorkspaceLock(root, { PM2_HOME: pm2Home }, { allowSpawn: true }, async () => {
+      assert.fail('Daemon creation should be refused while the socket is listening.');
+    }),
+    { code: 'PM2_STALE_DAEMON_STATE' },
+  );
+  assert.ok((await fs.lstat(socketPath)).isSocket());
+  assert.equal(await fs.readFile(pidPath, 'utf8'), '99999999\n');
+});
+
+test('read-only PM2 access leaves stale state in place and does not spawn a daemon', async () => {
+  const root = await createWorkspace();
+  const pm2Home = path.join(root, '.locallink', 'pm2');
+  const pidPath = path.join(pm2Home, 'pm2.pid');
+  await fs.mkdir(pm2Home, { recursive: true });
+  await fs.writeFile(pidPath, '99999999\n', 'utf8');
   let invoked = false;
   const result = await withPm2WorkspaceLock(
     root,
@@ -97,6 +127,7 @@ test('read-only PM2 access does not spawn a daemon when none exists', async () =
 
   assert.equal(result, undefined);
   assert.equal(invoked, false);
+  assert.equal(await fs.readFile(pidPath, 'utf8'), '99999999\n');
 });
 
 test('multiple daemon processes resolving to the same home are rejected', async (context) => {

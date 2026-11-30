@@ -531,12 +531,22 @@ test('TaskExecutor starts an already-online metadata-only PM2 service without la
 
 test('TaskExecutor resurrects through the canonical workspace PM2 home', async () => {
   const root = await createTempProject();
+  const pm2Home = path.join(root, '.locallink', 'pm2');
+  const pidPath = path.join(pm2Home, 'pm2.pid');
+  await fs.writeFile(path.join(root, '.env'), 'PM2_HOME=.locallink/pm2\n', 'utf8');
+  if (process.platform !== 'win32') {
+    await fs.mkdir(pm2Home, { recursive: true });
+    await fs.writeFile(pidPath, '99999999\n', 'utf8');
+  }
   const homes: Array<string | undefined> = [];
   const commandRunner: CommandRunner = async (command, args, options) => {
     if (command === 'which') {
       return commandResult({ stdout: '/usr/bin/pm2' });
     }
     homes.push(options?.env?.PM2_HOME);
+    if (args[0] === 'resurrect') {
+      await assert.rejects(fs.lstat(pidPath), { code: 'ENOENT' });
+    }
     if (args[0] === 'jlist') {
       return commandResult({
         stdout: JSON.stringify([{ name: 'Queue Worker', pid: 990009, pm2_env: { status: 'online' } }]),
@@ -572,8 +582,9 @@ test('TaskExecutor save is a no-op when the workspace daemon is absent', async (
 test('TaskExecutor logs PM2 isolation refusal as an alert', async () => {
   const root = await createTempProject();
   const pm2Home = path.join(root, '.locallink', 'pm2');
+  await fs.writeFile(path.join(root, '.env'), 'PM2_HOME=.locallink/pm2\n', 'utf8');
   await fs.mkdir(pm2Home, { recursive: true });
-  await fs.writeFile(path.join(pm2Home, 'pm2.pid'), '99999999\n', 'utf8');
+  await fs.writeFile(path.join(pm2Home, 'rpc.sock'), 'unexpected regular file', 'utf8');
   const logs = new LogBroker();
   const executor = new TaskExecutor(root, new ConfigRepository(root), logs, async () => commandResult());
 

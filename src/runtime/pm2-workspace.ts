@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { AppError } from '../shared/errors';
+import { logInfo } from '../shared/logger';
 import {
   buildWorkspaceProcessEnv,
   canonicalizeWorkspacePath,
@@ -37,7 +38,7 @@ function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
 
@@ -49,12 +50,14 @@ async function readText(filePath: string): Promise<string | undefined> {
   }
 }
 
-async function fileExists(filePath: string): Promise<boolean> {
+async function statArtifact(filePath: string) {
   try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
+    return await fs.lstat(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+    return undefined;
   }
 }
 
@@ -143,25 +146,20 @@ async function discoverPm2DaemonPidsFromProcessList(pm2Home: string): Promise<nu
   }
 }
 
-async function socketIsAvailable(socketPath: string, timeoutMs = 300): Promise<boolean> {
-  if (!(await fileExists(socketPath))) {
-    return false;
-  }
+type SocketState = 'listening' | 'refused' | 'unknown';
 
-  return new Promise<boolean>((resolve) => {
+function probeSocket(socketPath: string): Promise<SocketState> {
+  return new Promise((resolve) => {
     const socket = net.createConnection(socketPath);
-    let settled = false;
-    const finish = (available: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
+    const finish = (state: SocketState) => {
       socket.destroy();
-      resolve(available);
+      resolve(state);
     };
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.once('connect', () => finish('listening'));
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      finish(error.code === 'ECONNREFUSED' ? 'refused' : 'unknown');
+    });
+    socket.setTimeout(300, () => finish('unknown'));
   });
 }
 
@@ -173,7 +171,12 @@ export async function inspectPm2Workspace(
   const pidPath = path.join(pm2Home, 'pm2.pid');
   const socketPath = path.join(pm2Home, 'rpc.sock');
   const pubSocketPath = path.join(pm2Home, 'pub.sock');
-  const pidContents = await readText(pidPath);
+  const [pidArtifact, rpcArtifact, pubArtifact] = await Promise.all([
+    statArtifact(pidPath),
+    statArtifact(socketPath),
+    statArtifact(pubSocketPath),
+  ]);
+  const pidContents = pidArtifact?.isFile() ? await readText(pidPath) : undefined;
   const recordedPid = Number(pidContents?.trim());
   const discoveredPids = await discoverPm2DaemonPids(pm2Home);
   if (isAlive(recordedPid) && !discoveredPids.includes(recordedPid)) {
@@ -182,16 +185,15 @@ export async function inspectPm2Workspace(
   }
 
   const staleArtifacts: string[] = [];
-  if (pidContents !== undefined && !isAlive(recordedPid)) {
+  if (pidArtifact && !isAlive(recordedPid)) {
     staleArtifacts.push(pidPath);
   }
-  const hasRpcSocket = await fileExists(socketPath);
-  const hasPubSocket = await fileExists(pubSocketPath);
-  const socketAvailable = discoveredPids.length > 0 && await socketIsAvailable(socketPath);
-  if (discoveredPids.length === 0 && hasRpcSocket) {
+  const socketAvailable = discoveredPids.length > 0 && Boolean(rpcArtifact)
+    && await probeSocket(socketPath) === 'listening';
+  if (discoveredPids.length === 0 && rpcArtifact) {
     staleArtifacts.push(socketPath);
   }
-  if (discoveredPids.length === 0 && hasPubSocket) {
+  if (discoveredPids.length === 0 && pubArtifact) {
     staleArtifacts.push(pubSocketPath);
   }
 
@@ -202,6 +204,49 @@ export async function inspectPm2Workspace(
     socketAvailable,
     staleArtifacts,
   };
+}
+
+async function recoverStaleDaemonArtifacts(inspection: Pm2WorkspaceInspection): Promise<void> {
+  const artifacts = [];
+  try {
+    if (process.platform === 'win32') {
+      throw new Error('PM2 named pipe ownership cannot be verified on this platform.');
+    }
+    for (const filePath of inspection.staleArtifacts) {
+      const stat = await statArtifact(filePath);
+      if (!stat) {
+        continue;
+      }
+      if (path.basename(filePath) === 'pm2.pid') {
+        const pid = stat.isFile() ? Number((await fs.readFile(filePath, 'utf8')).trim()) : NaN;
+        if (!Number.isInteger(pid) || pid <= 0 || isAlive(pid)) {
+          throw new Error(`Cannot verify that ${filePath} records a dead daemon.`);
+        }
+      } else if (!stat.isSocket() || await probeSocket(filePath) !== 'refused') {
+        throw new Error(`Cannot verify that ${filePath} is an inactive socket.`);
+      }
+      artifacts.push({ filePath, stat });
+    }
+    for (const { filePath, stat } of artifacts) {
+      const current = await statArtifact(filePath);
+      if (!current) {
+        continue;
+      }
+      if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeMs !== stat.ctimeMs) {
+        throw new Error(`${filePath} changed during recovery.`);
+      }
+      await fs.unlink(filePath);
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new AppError(
+      'PM2_STALE_DAEMON_STATE',
+      `Cannot safely recover stale daemon state in PM2_HOME ${inspection.pm2Home}. ${reason}`,
+      503,
+      inspection,
+    );
+  }
+  logInfo('Recovered stale PM2 daemon state.', { pm2Home: inspection.pm2Home });
 }
 
 async function acquireWorkspaceLock(pm2Home: string): Promise<() => Promise<void>> {
@@ -279,16 +324,14 @@ export async function withPm2WorkspaceLock<T>(
         inspection,
       );
     }
-    if (inspection.daemonPids.length === 0 && inspection.staleArtifacts.length > 0 && options.allowSpawn) {
-      throw new AppError(
-        'PM2_STALE_DAEMON_STATE',
-        `PM2_HOME ${pm2Home} contains stale daemon state. LocalLink will not spawn another daemon until it is reconciled.`,
-        503,
-        inspection,
-      );
-    }
-    if (inspection.daemonPids.length === 0 && !options.allowSpawn) {
-      return undefined;
+    if (inspection.daemonPids.length === 0) {
+      if (!options.allowSpawn) {
+        return undefined;
+      }
+      if (inspection.staleArtifacts.length > 0) {
+        await recoverStaleDaemonArtifacts(inspection);
+        inspection.staleArtifacts = [];
+      }
     }
     const result = await operation(processEnv, inspection);
     const after = await inspectPm2Workspace(root, { ...env, PM2_HOME: pm2Home });
