@@ -1072,6 +1072,15 @@ export async function discoverServiceEdgeUrls(
   }
   if (!result?.ok) return urlsByService;
 
+  // A declared host listener can coexist with the workspace Docker sidecar.
+  // Verify both runtimes rather than trusting endpoint metadata as a live URL.
+  const hostEndpoints = services.flatMap(service => service.integrations?.access?.endpoints || [])
+    .filter(endpoint => endpoint.profile === 'tailscale' && endpoint.adapter === 'tailscale-serve');
+  let hostRoutes: ReturnType<typeof parseTailscaleServeRoutes> = [];
+  if (hostEndpoints.length > 0 && workspaceRoot) {
+    const hostStatus = await commandRunner(networkEdge.command || 'tailscale', ['serve', 'status', '--json'], { cwd: workspaceRoot, timeoutMs: 2_000 });
+    if (hostStatus.ok) hostRoutes = parseTailscaleServeRoutes(hostStatus.stdout);
+  }
   const routes = parseTailscaleServeRoutes(result.stdout);
   const caddyRuntime = workspaceRoot
     ? await detectCaddyRuntime(workspaceRoot, commandRunner)
@@ -1110,7 +1119,16 @@ export async function discoverServiceEdgeUrls(
       continue;
     }
     const owned = ownership.filter((route) => route.serviceId === service.id && route.status === 'active');
+    const declaredHostUrls = (service.integrations?.access?.endpoints || [])
+      .filter(endpoint => endpoint.profile === 'tailscale' && endpoint.adapter === 'tailscale-serve' && endpoint.hostname)
+      .flatMap(endpoint => hostRoutes.filter(route => {
+        const url = new URL(route.url);
+        return route.targetPort === port && url.hostname === endpoint.hostname
+          && (url.port || '443') === (endpoint.listenerPort || '443')
+          && url.pathname === (endpoint.path || '/');
+      }).map(route => route.url));
     const urls = [
+      ...declaredHostUrls,
       ...routes.filter((route) => route.targetPort === port).map((route) => route.url),
       ...routes.filter((route) => caddyProxyPorts.get(route.targetPort)?.includes(port)).map((route) => route.url),
       ...owned.flatMap((entry) => routes

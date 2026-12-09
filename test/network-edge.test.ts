@@ -724,3 +724,18 @@ test('planPrivateEdgeRouteRemovals removes only matching owned listeners and for
     { serviceId: 'missing', liveStatus: 'absent', action: 'forget' },
   ]);
 });
+
+test('discoverServiceEdgeUrls verifies a declared host listener alongside sidecar routes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'locallink-host-listener-'));
+  try {
+    await fs.writeFile(path.join(root, 'docker-compose.yml'), 'services:\n  tailscale-edge:\n    image: tailscale/tailscale:latest\n');
+    const graph = service('graph', '4310');
+    graph.integrations = { access: { endpoints: [{ id: 'tailnet', profile: 'tailscale', adapter: 'tailscale-serve', hostname: 'host.tailnet.ts.net', listenerPort: '8443', protocol: 'https' }] } };
+    let active = true;
+    const runner: CommandRunner = async (command, args) => ({ ok: true, code: 0, signal: null, timedOut: false, stderr: '', stdout: args.includes('ps') ? JSON.stringify({ State: 'running' }) : args.includes('serve') ? JSON.stringify(active && command === 'tailscale' ? { TCP: { 8443: { HTTPS: true } }, Web: { 'host.tailnet.ts.net:8443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4310' } } } } } : {}) : '{}' });
+    const urls = await discoverServiceEdgeUrls([extension()], [graph], runner, {}, root);
+    assert.deepEqual(urls.get('graph'), ['https://host.tailnet.ts.net:8443/']);
+    active = false;
+    assert.equal((await discoverServiceEdgeUrls([extension()], [graph], runner, {}, root)).has('graph'), false);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

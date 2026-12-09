@@ -9,6 +9,8 @@ import { LogBroker } from '../src/logs/broker';
 import { TaskExecutor } from '../src/tasks/executor';
 import type { CommandRunner, CommandResult } from '../src/shared/utils';
 
+// Fixture workspaces must not inherit the launcher's PM2 home or Compose project.
+
 async function createTempProject(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'locallink-task-executor-'));
   await fs.writeFile(path.join(root, '.env'), '', 'utf8');
@@ -67,7 +69,7 @@ test('TaskExecutor starts PM2 apps through ecosystem.config.js', async () => {
     return commandResult({ stdout: 'started' });
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Queue Worker',
@@ -109,7 +111,7 @@ test('TaskExecutor starts declared dependencies before the requested Docker serv
     return commandResult();
   };
 
-  const result = await new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner).execute({
+  const result = await new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner).execute({
     runtime: 'docker',
     serviceName: 'API Service',
     action: 'up',
@@ -147,7 +149,7 @@ test('TaskExecutor does not start a service when a dependency fails', async () =
     return commandResult();
   };
 
-  const result = await new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner).execute({
+  const result = await new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner).execute({
     runtime: 'docker',
     serviceName: 'API Service',
     action: 'start',
@@ -269,7 +271,7 @@ test('TaskExecutor derives a PM2 launch from an app-owned Dockerfile.locallink',
     return commandResult({ stdout: 'started' });
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Direct Worker',
@@ -304,7 +306,7 @@ test('TaskExecutor deletes the obsolete PM2 process before a restart replacement
     return commandResult({ stdout: 'started' });
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Queue Worker',
@@ -335,7 +337,7 @@ test('TaskExecutor start is idempotent and preserves an online PM2 process', asy
     }
     return commandResult();
   };
-  const result = await new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner).execute({
+  const result = await new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner).execute({
     runtime: 'pm2', serviceName: 'Queue Worker', action: 'start',
   });
   assert.equal(result.ok, true);
@@ -356,7 +358,7 @@ test('TaskExecutor up does not delete an online PM2 process when replacement is 
     }
     return commandResult({ ok: false, code: 1, stderr: 'replacement failed' });
   };
-  const result = await new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner).execute({
+  const result = await new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner).execute({
     runtime: 'pm2', serviceName: 'Queue Worker', action: 'up',
   });
   assert.equal(result.ok, true);
@@ -390,7 +392,7 @@ test('TaskExecutor only warns when a PM2 service blueprint is missing', async ()
     return commandResult({ stdout: 'started' });
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), logs, commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), logs, commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Queue Worker',
@@ -429,7 +431,7 @@ test('TaskExecutor does not report a replacement healthy until PM2 reports it on
     return commandResult();
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Queue Worker',
@@ -461,7 +463,7 @@ test('TaskExecutor reload uses the same delete-and-replace path as restart', asy
     return commandResult();
   };
 
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
   const result = await executor.execute({
     runtime: 'pm2',
     serviceName: 'Queue Worker',
@@ -489,7 +491,7 @@ test('TaskExecutor refuses restart when it cannot derive a safe replacement laun
     return commandResult({ stdout: command === 'which' ? '/usr/bin/pm2' : '' });
   };
   const logs = new LogBroker();
-  const executor = new TaskExecutor(root, new ConfigRepository(root), logs, commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), logs, commandRunner);
 
   await assert.rejects(
     () => executor.execute({
@@ -521,7 +523,7 @@ test('TaskExecutor starts an already-online metadata-only PM2 service without la
     }
     return commandResult({ ok: false, code: 1, stderr: 'must not launch' });
   };
-  const result = await new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner).execute({
+  const result = await new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner).execute({
     runtime: 'pm2', serviceName: 'Metadata Only', action: 'start',
   });
   assert.equal(result.ok, true);
@@ -554,7 +556,7 @@ test('TaskExecutor resurrects through the canonical workspace PM2 home', async (
     }
     return commandResult({ stdout: 'resurrected' });
   };
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
 
   const result = await executor.executePm2WorkspaceAction('resurrect');
 
@@ -570,7 +572,7 @@ test('TaskExecutor save is a no-op when the workspace daemon is absent', async (
     calls += 1;
     return commandResult();
   };
-  const executor = new TaskExecutor(root, new ConfigRepository(root), new LogBroker(), commandRunner);
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), new LogBroker(), commandRunner);
 
   const result = await executor.executePm2WorkspaceAction('save');
 
@@ -586,7 +588,7 @@ test('TaskExecutor logs PM2 isolation refusal as an alert', async () => {
   await fs.mkdir(pm2Home, { recursive: true });
   await fs.writeFile(path.join(pm2Home, 'rpc.sock'), 'unexpected regular file', 'utf8');
   const logs = new LogBroker();
-  const executor = new TaskExecutor(root, new ConfigRepository(root), logs, async () => commandResult());
+  const executor = new TaskExecutor(root, new ConfigRepository(root, false), logs, async () => commandResult());
 
   await assert.rejects(
     () => executor.execute({
@@ -628,7 +630,7 @@ test('TaskExecutor waits for the declared service port before reporting PM2 read
   };
   const executor = new TaskExecutor(
     root,
-    new ConfigRepository(root),
+    new ConfigRepository(root, false),
     new LogBroker(),
     commandRunner,
     async (host, port) => {
