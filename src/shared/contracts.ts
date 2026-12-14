@@ -9,8 +9,8 @@ export const TARGET_FILES = [
 ] as const;
 
 export type TargetFile = (typeof TARGET_FILES)[number];
-export type ServiceGroup = 'docker' | 'pm2' | 'windows' | 'pwa';
-export type TaskRuntime = 'docker' | 'pm2' | 'taskfile';
+export type ServiceGroup = 'docker' | 'pm2' | 'windows' | 'linux' | 'pwa';
+export type TaskRuntime = 'docker' | 'pm2' | 'taskfile' | 'systemd';
 export type TaskAction = 'start' | 'stop' | 'restart' | 'reload' | 'up';
 export type Pm2WorkspaceAction = 'save' | 'resurrect';
 export type StatusTone = 'healthy' | 'warn' | 'off';
@@ -119,6 +119,10 @@ export interface ServiceDefinition {
   integrations?: ServiceIntegrations;
   blueprint?: ServiceBlueprint;
   compliance?: ServiceCompliance;
+  startOnBoot?: boolean;
+  systemdScope?: 'system' | 'user';
+  launchHost?: string;
+  launchClient?: 'Moonlight' | 'RDP' | 'HTTPS';
   windowsProcessName?: string;
 }
 
@@ -192,7 +196,7 @@ export interface ServiceIntegrations {
 export interface ServiceRecord extends ServiceDefinition {
   edgeUrls?: string[];
   status: 'running' | 'stopped' | 'degraded' | 'unknown';
-  statusLabel: 'Up' | 'Down' | 'Restarting' | 'Unknown';
+  statusLabel: 'Up · enabled' | 'Failed' | 'Changing' | 'Up' | 'Down' | 'Restarting' | 'Unknown';
   statusTone: StatusTone;
   cpu: string;
   memory: string;

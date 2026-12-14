@@ -166,6 +166,7 @@ export class RuntimeResolver {
         { label: 'All', value: 'all' },
         { label: 'Docker', value: 'docker' },
         { label: 'PM2', value: 'pm2' },
+        { label: 'Linux', value: 'linux' },
         { label: 'Windows', value: 'windows' },
       ],
       services,
@@ -198,7 +199,7 @@ export class RuntimeResolver {
         {
           name: 'orchestrate_service',
           input: 'runtime + service_name + action',
-          detail: 'Runs docker, pm2, or taskfile lifecycle commands and streams the terminal output.',
+          detail: 'Runs docker, pm2, systemd, or taskfile lifecycle commands and streams the terminal output.',
         },
         {
           name: 'verify_blueprint_compliance',

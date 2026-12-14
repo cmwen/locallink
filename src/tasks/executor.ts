@@ -1,3 +1,4 @@
+import { systemdArgs } from '../runtime/systemd';
 import net from 'node:net';
 
 import type {
@@ -230,7 +231,7 @@ export class TaskExecutor {
       cwd: this.root,
       env: processEnv,
       timeoutMs: 60_000,
-      onStdoutLine: (line) => this.logs.append(line, runtime === 'docker' ? 'Docker' : 'PM2'),
+      onStdoutLine: (line) => this.logs.append(line, runtime === 'docker' ? 'Docker' : runtime === 'systemd' ? 'Lifecycle' : 'PM2'),
       onStderrLine: (line) => this.logs.append(line, 'Alerts', 'warn'),
     });
 
@@ -553,7 +554,11 @@ export class TaskExecutor {
     await this.runPreflight(definition, input.action);
 
     let result: TaskExecutionResult;
-    if (input.runtime === 'taskfile') {
+    if (input.runtime === 'systemd') {
+      const args = systemdArgs(definition, input.action);
+      await this.ensureRuntimeAvailable(input.runtime, processEnv);
+      result = await this.runLifecycleCommand(input.runtime, 'systemctl', args, input.action, definition.name, processEnv);
+    } else if (input.runtime === 'taskfile') {
       await this.ensureRuntimeAvailable(input.runtime, processEnv);
       result = await this.executeTaskfile(definition, input.action, processEnv);
     } else if (input.runtime === 'pm2') {

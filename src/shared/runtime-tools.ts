@@ -1,7 +1,7 @@
 import type { TaskRuntime } from './contracts';
 import { isCommandMissingResult, runCommand, type CommandOptions, type CommandRunner } from './utils';
 
-export type ExternalToolKey = 'docker' | 'pm2' | 'task';
+export type ExternalToolKey = 'docker' | 'pm2' | 'task' | 'systemctl';
 
 export interface ExternalToolSpec {
   key: ExternalToolKey;
@@ -36,6 +36,10 @@ const EXTERNAL_TOOL_SPECS: Record<ExternalToolKey, ExternalToolSpec> = {
     installHint:
       'Install PM2 with `pnpm add -g pm2` or `npm install -g pm2`, then retry the PM2-backed service.',
   },
+  systemctl: {
+    key: 'systemctl', command: 'systemctl', label: 'systemd', versionArgs: ['--version'],
+    installHint: 'Run LocalLink on a Linux host with systemd.',
+  },
   task: {
     key: 'task',
     command: 'task',
@@ -56,6 +60,8 @@ export function getExternalToolSpecForRuntime(runtime: TaskRuntime): ExternalToo
       return EXTERNAL_TOOL_SPECS.docker;
     case 'pm2':
       return EXTERNAL_TOOL_SPECS.pm2;
+    case 'systemd':
+      return EXTERNAL_TOOL_SPECS.systemctl;
     case 'taskfile':
       return EXTERNAL_TOOL_SPECS.task;
   }

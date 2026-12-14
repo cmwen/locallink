@@ -1,4 +1,4 @@
-export type TaskRuntime = 'docker' | 'pm2' | 'taskfile';
+export type TaskRuntime = 'docker' | 'pm2' | 'taskfile' | 'systemd';
 export type TaskAction = 'start' | 'stop' | 'restart' | 'reload' | 'up';
 export type Pm2WorkspaceAction = 'save' | 'resurrect';
 export type StatusTone = 'healthy' | 'warn' | 'off';
@@ -54,7 +54,7 @@ export interface ServiceRecord {
   id: string;
   name: string;
   kind: string;
-  group: 'docker' | 'pm2' | 'windows' | 'pwa';
+  group: 'docker' | 'pm2' | 'windows' | 'linux' | 'pwa';
   runtime?: TaskRuntime;
   runtimeName?: string;
   taskName?: string;
@@ -73,9 +73,12 @@ export interface ServiceRecord {
   edgeUrls?: string[];
   blueprint?: ServiceBlueprint;
   compliance?: ServiceCompliance;
+  systemdScope?: 'system' | 'user';
+  launchHost?: string;
+  launchClient?: 'Moonlight' | 'RDP' | 'HTTPS';
   windowsProcessName?: string;
   status: 'running' | 'stopped' | 'degraded' | 'unknown';
-  statusLabel: 'Up' | 'Down' | 'Restarting' | 'Unknown';
+  statusLabel: 'Up · enabled' | 'Failed' | 'Changing' | 'Up' | 'Down' | 'Restarting' | 'Unknown';
   statusTone: StatusTone;
   cpu: string;
   memory: string;

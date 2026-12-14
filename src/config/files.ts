@@ -1,3 +1,4 @@
+import { serviceUnit } from '../runtime/systemd';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -67,6 +68,8 @@ function kindLabelForGroup(group: ServiceGroup): string {
       return 'Docker';
     case 'pwa':
       return 'PWA / Dev Server';
+    case 'linux':
+      return 'Linux systemd service';
     case 'windows':
       return 'Windows exe';
     case 'pm2':
@@ -87,6 +90,8 @@ function defaultNotes(group: ServiceGroup, name: string): { notes: string; detai
         notes: `Dashboard-facing service for ${name}.`,
         detail: 'Managed through locallink.services.yml and surfaced as an installable local app surface.',
       };
+    case 'linux':
+      return { notes: `Linux service for ${name}.`, detail: 'Managed by the system systemd manager.' };
     case 'windows':
       return {
         notes: `Host-side Windows executable for ${name}.`,
@@ -834,9 +839,9 @@ function buildServiceRegistryDefinitions(
     .map((service) => {
       const displayName = typeof service.name === 'string' ? service.name : 'Unnamed Service';
       const id = slugify(displayName);
-      const group = (service.group as ServiceGroup) || 'pm2';
+      const group = (service.group as ServiceGroup) || (service.runtime === 'systemd' ? 'linux' : 'pm2');
       const runtime =
-        (service.runtime as ServiceDefinition['runtime']) || (group === 'windows' ? 'taskfile' : 'pm2');
+        (service.runtime as ServiceDefinition['runtime']) || (group === 'linux' ? 'systemd' : group === 'windows' ? 'taskfile' : 'pm2');
       const taskName = typeof service.taskName === 'string' ? service.taskName : undefined;
       const runtimeName =
         typeof service.runtimeName === 'string'
@@ -844,6 +849,24 @@ function buildServiceRegistryDefinitions(
           : runtime === 'taskfile'
             ? taskName || displayName
             : slugify(displayName);
+      if ((group === 'linux') !== (runtime === 'systemd')) {
+        throw new Error('Linux services require the systemd runtime');
+      }
+      if (runtime === 'systemd') {
+        serviceUnit(runtimeName);
+        if (service.systemdScope !== undefined && !['system', 'user'].includes(String(service.systemdScope))) {
+          throw new Error('Expected systemdScope user or system');
+        }
+        if (service.launchHost !== undefined || service.launchClient !== undefined) {
+          if (typeof service.launchHost !== 'string' || !/^[a-z0-9][a-z0-9.-]*$/i.test(service.launchHost)
+              || !['Moonlight', 'RDP', 'HTTPS'].includes(String(service.launchClient))) {
+            throw new Error('Expected a DNS hostname and a supported launchClient');
+          }
+        }
+        if (service.startOnBoot !== undefined && typeof service.startOnBoot !== 'boolean') {
+          throw new Error('startOnBoot must be a boolean');
+        }
+      }
       const resolvedCwd = typeof service.cwd === 'string' ? path.resolve(baseDir, service.cwd) : baseDir;
       const portEnv = typeof service.portEnv === 'string' ? service.portEnv : undefined;
       const blueprint =
@@ -860,6 +883,12 @@ function buildServiceRegistryDefinitions(
         kind: typeof service.kind === 'string' ? service.kind : kindLabelForGroup(group),
         group,
         definitionSource: 'services',
+        ...(runtime === 'systemd' ? {
+          startOnBoot: service.startOnBoot === true,
+          systemdScope: (service.systemdScope ?? 'system') as ServiceDefinition['systemdScope'],
+          launchHost: service.launchHost as string | undefined,
+          launchClient: service.launchClient as ServiceDefinition['launchClient'],
+        } : {}),
         runtime,
         runtimeName,
         taskName,

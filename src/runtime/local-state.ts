@@ -1,3 +1,4 @@
+import { serviceUnit } from './systemd';
 import os from 'node:os';
 
 import type { ServiceDefinition, ServiceRecord } from '../shared/contracts';
@@ -341,11 +342,41 @@ export async function collectLocalRuntimeStates(
   env: Record<string, string>,
   commandRunner: CommandRunner,
 ): Promise<Map<string, RuntimeState>> {
-  const [dockerStates, pm2States, windowsStates] = await Promise.all([
+  const [dockerStates, pm2States, windowsStates, linuxStates] = await Promise.all([
     collectDockerStates(root, definitions, env, commandRunner),
     collectPm2States(root, definitions, env, commandRunner),
     collectWindowsStates(definitions, commandRunner),
+    collectSystemdStates(definitions, commandRunner),
   ]);
 
-  return new Map([...windowsStates, ...pm2States, ...dockerStates]);
+  return new Map([...linuxStates, ...windowsStates, ...pm2States, ...dockerStates]);
+}
+
+async function collectSystemdStates(definitions: ServiceDefinition[], run: CommandRunner) {
+  const states = new Map<string, RuntimeState>();
+  await Promise.all(definitions.filter(d => d.runtime === 'systemd').map(async definition => {
+    states.set(definition.id, unknownRuntimeState());
+    try {
+      const result = await run('systemctl', [
+        definition.systemdScope === 'user' ? '--user' : '--system', 'show', '--property=LoadState,ActiveState,UnitFileState', serviceUnit(definition.runtimeName),
+      ], { timeoutMs: 3000 });
+      if (!result.ok) return;
+      const fields = Object.fromEntries(result.stdout.trim().split(/\r?\n/).map(line => line.split('=')));
+      if (fields.LoadState !== 'loaded') return;
+      const state = fields.ActiveState;
+      if (state === 'active') {
+        states.set(definition.id, {
+          ...runningRuntimeState('—', '—', '—'),
+          statusLabel: fields.UnitFileState === 'enabled' ? 'Up · enabled' : 'Up',
+        });
+      } else if (state === 'inactive') {
+        states.set(definition.id, { ...stoppedRuntimeState('linux'), cpu: '—', memory: '—' });
+      } else if (state) {
+        states.set(definition.id, { ...unknownRuntimeState(), status: 'degraded', statusLabel: state === 'failed' ? 'Failed' : 'Changing' });
+      }
+    } catch {
+      // A missing system bus must not break snapshots of other runtimes.
+    }
+  }));
+  return states;
 }

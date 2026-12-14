@@ -1073,6 +1073,8 @@ function LaunchpadWorkspace({ services, query }: { services: ServiceRecord[]; qu
 }
 
 function TailscaleLaunchpad({ services, query }: { services: ServiceRecord[]; query: string }) {
+  const hosts = services.filter(service => service.launchHost && service.launchClient
+    && matchesWorkspaceQuery(query, service.name, service.launchHost, service.launchClient));
   const exported = Array.from(
     new Map(
       services.flatMap((service) => (service.edgeUrls || []).map((url) => {
@@ -1082,6 +1084,7 @@ function TailscaleLaunchpad({ services, query }: { services: ServiceRecord[]; qu
     ).values(),
   ).filter(({ service, url }) => matchesWorkspaceQuery(query, service.name, service.detail, service.tags, url));
 
+  const count = hosts.length + exported.length;
   return (
     <section className="launchpad" aria-labelledby="tailscale-launchpad-title">
       <div className="launchpad-head">
@@ -1090,10 +1093,25 @@ function TailscaleLaunchpad({ services, query }: { services: ServiceRecord[]; qu
           <h2 id="tailscale-launchpad-title">Private apps</h2>
           <p>Open apps exported to your tailnet.</p>
         </div>
-        <span className="pill ff-pill" data-ff-tone="info">{exported.length} {exported.length === 1 ? 'link' : 'links'}</span>
+        <span className="pill ff-pill" data-ff-tone="info">{count} {count === 1 ? 'entry' : 'entries'}</span>
       </div>
-      {exported.length > 0 ? (
+      {count > 0 ? (
         <div className="launchpad-grid">
+          {hosts.map(service => {
+            const address = service.launchHost!;
+            const label = <span className="launchpad-copy">
+              <strong>{service.name}</strong><span className="mono">{address}</span>
+            </span>;
+            if (service.launchClient === 'HTTPS') {
+              const port = /^\d+$/.test(service.port || '') ? ':' + service.port : '';
+              return <a key={service.id} className="launchpad-item" href={`https://${address}${port}/`} target="_blank" rel="noreferrer">
+                {label}<span className="launchpad-open">Open</span>
+              </a>;
+            }
+            return <div key={service.id} className="launchpad-item">
+              {label}<span className="launchpad-open">{service.launchClient}</span>
+            </div>;
+          })}
           {exported.map(({ service, launchUrl }, index) => {
             return (
               <a className="launchpad-item" href={launchUrl} target="_blank" rel="noreferrer" key={`${service.id}-${launchUrl}-${index}`}>

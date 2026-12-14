@@ -26,7 +26,7 @@ const portSchema = z.object({
 });
 
 const taskSchema = z.object({
-  runtime: z.enum(['docker', 'pm2', 'taskfile']),
+  runtime: z.enum(['docker', 'pm2', 'taskfile', 'systemd']),
   serviceName: z.string().min(1),
   action: z.enum(['start', 'stop', 'restart', 'reload', 'up']),
 });

@@ -29,7 +29,7 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
     },
     {
       instructions:
-        'LocalLink exposes workspace blueprints, port allocation, lifecycle controls for docker-compose, PM2, and taskfile-backed workflows, and read-only hosted app status.',
+        'LocalLink exposes workspace blueprints, port allocation, lifecycle controls for docker-compose, PM2, systemd, and taskfile-backed workflows, and read-only hosted app status.',
     },
   );
 
@@ -267,7 +267,7 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
     service_name,
     action,
   }: {
-    runtime: 'docker' | 'pm2' | 'taskfile';
+    runtime: 'docker' | 'pm2' | 'taskfile' | 'systemd';
     service_name: string;
     action: 'start' | 'stop' | 'restart' | 'reload' | 'up';
   }) =>
@@ -286,9 +286,9 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
   server.registerTool(
     'orchestrate_service',
     {
-      description: 'Run docker-compose, PM2, or taskfile lifecycle commands for a declared service and return the output.',
+      description: 'Run docker-compose, PM2, systemd, or taskfile lifecycle commands for a declared service and return the output.',
       inputSchema: z.object({
-        runtime: z.enum(['docker', 'pm2', 'taskfile']),
+        runtime: z.enum(['docker', 'pm2', 'taskfile', 'systemd']),
         service_name: z.string().min(1),
         action: z.enum(['start', 'stop', 'restart', 'reload', 'up']),
       }),
@@ -300,7 +300,7 @@ export async function startMcpServer(context: AppContext): Promise<McpServer> {
     {
       description: 'Backward-compatible alias for orchestrate_service.',
       inputSchema: z.object({
-        runtime: z.enum(['docker', 'pm2', 'taskfile']),
+        runtime: z.enum(['docker', 'pm2', 'taskfile', 'systemd']),
         service_name: z.string().min(1),
         action: z.enum(['start', 'stop', 'restart', 'reload', 'up']),
       }),
